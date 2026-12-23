@@ -23,7 +23,7 @@ import {
   writeRemoteWorkspaceCheckpoint,
 } from "@piship/core";
 import { CACHE_NOTICE_OVERLAY, type SetupCache } from "./cache.js";
-import { HostRefresh, foldBaseline, run } from "./refresh.js";
+import { foldBaseline, HostRefresh, run } from "./refresh.js";
 import {
   SEED_FILE_CAP,
   SEED_TOTAL_CAP,
@@ -31,6 +31,7 @@ import {
   SeedRefused,
   type SeedResult,
   type SeedSandbox,
+  seedOwnership,
   seedRemoteWorkspace,
 } from "./seed.js";
 
@@ -141,6 +142,8 @@ export interface RemoteWorkspaceOptions {
   }) => Promise<{ id: string }>;
   /** Tests only: how often a running setup says so. */
   readonly setupHeartbeatMs?: number;
+  /** Tests only: a shorter wait for an earlier upload's command. */
+  readonly seedSettleSeconds?: number;
   /** Tests only: a smaller checkpoint cap. */
   readonly maxPatchBytes?: number;
   /**
@@ -161,6 +164,9 @@ interface SeedStage {
 export class RemoteWorkspace {
   readonly #options: RemoteWorkspaceOptions;
   #seed: Promise<SeedStage> | undefined;
+  readonly #own = seedOwnership();
+  /** The overlay over a restored snapshot failed: later attempts reset it. */
+  #overlayFailed = false;
   /** The seed's setup and snapshot step, memoized until it succeeds or fails for good. */
   #ready: Promise<void> | undefined;
   #seeded: SeedResult | undefined;
@@ -263,6 +269,10 @@ export class RemoteWorkspace {
         this.#options.decide,
         {
           mode,
+          own: this.#own,
+          ...(this.#options.seedSettleSeconds !== undefined
+            ? { settleSeconds: this.#options.seedSettleSeconds }
+            : {}),
           progress: this.#options.notify,
           ...(signal ? { signal } : {}),
           caps: {
@@ -278,7 +288,7 @@ export class RemoteWorkspace {
     // A snapshot of this host's own earlier seed holds the project already:
     // lay the current files over it. Should that fail, the sandbox is cleaned
     // and seeded as usual, and the setup runs again.
-    let restored = cache?.restored === true;
+    let restored = cache?.restored === true && !this.#overlayFailed;
     if (!this.#seed && signal?.aborted) throw new Cancelled(UPLOAD_CANCELLED);
     this.#seed ??= (
       restored
@@ -286,11 +296,12 @@ export class RemoteWorkspace {
             // Cancelled: the snapshot is still good, and the next call overlays it again.
             if (error instanceof SeedRefused || signal?.aborted) throw error;
             restored = false;
+            this.#overlayFailed = true;
             await cache?.discard();
             this.#options.notify(CACHE_NOTICE_OVERLAY);
             return seed("reset");
           })
-        : seed("fresh")
+        : seed(this.#overlayFailed ? "reset" : "fresh")
     ).then(
       async (result) => {
         this.#options.seeded(result);
@@ -349,6 +360,9 @@ export class RemoteWorkspace {
       if (
         cache?.active &&
         cache.restored !== true &&
+        // A seed sent twice may have left the earlier copy elsewhere in the
+        // sandbox, which a snapshot must not keep.
+        this.#own.finishes === 1 &&
         setup &&
         snapshot &&
         !this.#setupFailure &&

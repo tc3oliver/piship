@@ -2,6 +2,7 @@
 // the sandbox as tar.gz parts, which are extracted and committed as a baseline the
 // session's changes are later diffed against.
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
@@ -22,9 +23,22 @@ export const KEEP = ".piship-seed.keep";
 export const UPLOADED = ".piship-seed.uploaded";
 /** Sent inside the last part of an overlay: what the snapshot's seed uploaded and this one does not, NUL separated. */
 export const DROP = ".piship-seed.drop";
+/** Sent on a retry: what earlier attempts uploaded, as hashes of each path and content. */
+export const EXPECTED = ".piship-seed.expected";
+/** Written by the finish: which workspace instance completed this seed. Inside `.git`, so in no patch. */
+const TOKEN_FILE = ".git/piship-seed.token";
+/** How long a retry waits for an earlier attempt's command to end. */
+const SETTLE_SECONDS = 60;
 /** Where the snapshot keeps the list of uploaded paths, made before any agent acted. */
 const LIST = ".git/piship-uploaded.json";
-export const RESERVED = new Set([ARCHIVE, MARKER, KEEP, UPLOADED, DROP]);
+export const RESERVED = new Set([
+  ARCHIVE,
+  MARKER,
+  KEEP,
+  UPLOADED,
+  DROP,
+  EXPECTED,
+]);
 const EXTRACT_TIMEOUT_SECONDS = 300;
 /** The upload of the whole project may be large: far longer than a file call. */
 const UPLOAD_TIMEOUT_MS = 15 * 60 * 1000;
@@ -65,6 +79,88 @@ export type SeedSandbox = Pick<ActiveSandbox, "exec"> & {
   readonly files: NonNullable<ActiveSandbox["files"]>;
 };
 
+/**
+ * What one workspace instance keeps across its seed attempts, so that a retry
+ * can recognise a seed it completed itself whose result never came back. In
+ * memory only. The token says which instance made a tree; it is no credential.
+ */
+export interface SeedOwnership {
+  readonly token: string;
+  /** "<path id> <content id>" of each uploaded file, "<path id> d" of its directories. */
+  readonly sent: Set<string>;
+  /** An earlier attempt may have reached the sandbox. */
+  attempted: boolean;
+  /** How often the command that commits the baseline was sent. */
+  finishes: number;
+}
+
+export const seedOwnership = (): SeedOwnership => ({
+  token: randomBytes(16).toString("hex"),
+  sent: new Set(),
+  attempted: false,
+  finishes: 0,
+});
+
+/** `git hash-object` of these bytes: what the sandbox compares with. */
+const blobId = (data: Buffer | string) =>
+  createHash("sha1")
+    .update(`blob ${Buffer.byteLength(data)}\0`)
+    .update(data)
+    .digest("hex");
+
+function recordSent(sent: Set<string>, path: string, data: Buffer): void {
+  sent.add(`${blobId(path)} ${blobId(data)}`);
+  const segments = path.split("/");
+  for (let end = 1; end < segments.length; end++)
+    sent.add(`${blobId(segments.slice(0, end).join("/"))} d`);
+}
+
+/**
+ * Waits for an earlier attempt's command, named by the marker. The process is
+ * ours only while its command line holds the token, so a reused pid is not
+ * waited for.
+ */
+const settle = (token: string, seconds: number) => `
+if [ -f ${MARKER} ] && read -r t p < ${MARKER} && [ "$t" = ${token} ]; then
+  alive() {
+    if [ -r "/proc/$p/cmdline" ]; then grep -qaF ${token} "/proc/$p/cmdline"
+    else ps -ww -p "$p" -o args= 2>/dev/null | grep -qF ${token}; fi
+  }
+  n=0
+  while [ "$p" != "$$" ] && alive; do
+    [ "$n" -lt ${seconds} ] || { echo piship-still-running; exit 1; }
+    sleep 1; n=$((n+1))
+  done
+fi`;
+
+/**
+ * A seed this instance completed: when everything beside `.git` is something it
+ * uploaded, unchanged, the tree moves out of the workspace (nothing is
+ * deleted, so a file that appears meanwhile survives too). Anything else, or
+ * anything that cannot be read, leaves it all for the emptiness check.
+ * shortcut: a few processes per file; batch them if a large retry times out.
+ */
+const RECOVER = [
+  `list() { find . -mindepth 1 \\( -path ./.git -o -path ./${ARCHIVE} -o -path ./${MARKER} -o -path ./${EXPECTED} \\) -prune -o -exec sh -c '`,
+  "for p; do",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell expansion
+  '  k=$(printf %s "${p#./}" | git hash-object --stdin) || exit 1',
+  '  if [ -L "$p" ]; then echo other',
+  '  elif [ -d "$p" ]; then echo "$k d"',
+  '  elif [ -f "$p" ]; then b=$(git hash-object --no-filters -- "$p") || exit 1; echo "$k $b"',
+  "  else echo other; fi",
+  "done' sh {} +; }",
+  // grep status 1: every line is on the list; 2 is an error and refuses.
+  `ours() { have=$(list) || return 1; printf '%s\\n' "$have" | grep -qvxF -f ${EXPECTED}; [ $? -eq 1 ]; }`,
+].join("\n");
+
+const recover = (token: string) => `${RECOVER}
+if [ -d .git ] && [ ! -L .git ] && [ "$(cat ${TOKEN_FILE} 2>/dev/null)" = ${token} ] && ours; then
+  old=$(mktemp -d "\${TMPDIR:-/tmp}/piship-old-seed.XXXXXX") && case "$old/" in "$PWD"/*) false ;; esac &&
+  find . -mindepth 1 -maxdepth 1 ! -name .git ! -name ${ARCHIVE} ! -name ${MARKER} ! -name ${EXPECTED} -exec sh -c 'for p; do mv -- "$p" "$0/" || exit 1; done' "$old" {} + &&
+  mv -- .git "$old/" && echo "piship-moved:$old"
+fi`;
+
 function git(root: string, args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -92,18 +188,28 @@ export type SeedMode = "fresh" | "overlay" | "reset";
 const CLEAN = `find . -mindepth 1 -maxdepth 1 ! -name ${ARCHIVE} ! -name ${MARKER} -exec rm -rf -- {} +`;
 const TOOLS =
   'for t in tar gzip git; do command -v $t >/dev/null 2>&1 || { echo "piship-missing-tool:$t"; exit 127; }; done';
-const prepare = (mode: SeedMode) =>
-  mode === "overlay"
-    ? [TOOLS, `: > ${MARKER}`]
-    : [
-        TOOLS,
-        // Our own unfinished seed (the marker) is cleaned and redone.
-        mode === "reset" ? CLEAN : `if [ -e ${MARKER} ]; then ${CLEAN}; fi`,
-        // The baseline holds exactly the project: a workdir with anything else in
-        // it (a home directory's dotfiles) is refused.
-        `[ -z "$(ls -A | grep -v -e '^\\.piship-seed\\.tar$' -e '^\\.piship-seed\\.started$')" ] || { echo "piship-workdir-not-empty"; exit 1; }`,
-        `: > ${MARKER}`,
-      ];
+const prepare = (mode: SeedMode, token: string, completed: boolean) => {
+  const mark = `echo "${token} $$" > ${MARKER}`;
+  if (mode === "overlay") return [TOOLS, mark];
+  // Our own unfinished seed (the marker) is cleaned and redone, and our own
+  // finished one is moved aside. A reset cleans anything else, too.
+  const own = `[ "$(cat ${TOKEN_FILE} 2>/dev/null)" = ${token} ]`;
+  const clean =
+    mode === "reset"
+      ? `if [ -e ${MARKER} ] || ! ${own}; then ${CLEAN}; fi`
+      : `if [ -e ${MARKER} ]; then ${CLEAN}; fi`;
+  return [
+    TOOLS,
+    // Before the clean, so a finished seed is judged while it has no marker.
+    ...(completed ? [`{ [ -e ${MARKER} ] || { ${recover(token)}\n}; }`] : []),
+    clean,
+    `rm -f ${EXPECTED}`,
+    // The baseline holds exactly the project: a workdir with anything else in
+    // it (a home directory's dotfiles) is refused.
+    `[ -z "$(ls -A | grep -v -e '^\\.piship-seed\\.tar$' -e '^\\.piship-seed\\.started$')" ] || { echo "piship-workdir-not-empty"; exit 1; }`,
+    mark,
+  ];
+};
 const EXTRACT = `tar -xzf ${ARCHIVE} && rm -f ${ARCHIVE}`;
 // Two temporary indexes, one of the uploaded paths and one of every file git
 // would add: the second minus the first is what is neither uploaded nor
@@ -125,7 +231,7 @@ const REMOVE_STALE = [
   // GNU xargs runs rm once with no operands, which is a no-op with -f.
   'git diff-tree -r --name-only --diff-filter=A -z "$keep" "$all" | xargs -0 rm -f --',
 ];
-const finish = (mode: SeedMode, autocrlf: boolean) => [
+const finish = (mode: SeedMode, autocrlf: boolean, token: string) => [
   ...(mode === "overlay" ? [...REMOVE_STALE, "rm -rf .git"] : []),
   "git init -q",
   // The host checks out CRLF and stores LF: the sandbox stores LF too, so a
@@ -134,6 +240,9 @@ const finish = (mode: SeedMode, autocrlf: boolean) => [
   `mv ${UPLOADED} ${LIST}`,
   `git add -A -- . ':(exclude)${MARKER}' ':(exclude)${KEEP}'`,
   "git -c user.name=piship -c user.email=piship@invalid -c commit.gpgsign=false commit -q --allow-empty -m piship-baseline",
+  // Not after an overlay: its tree also holds the setup output, so a reset
+  // that follows it cleans as before instead of verifying.
+  ...(mode === "overlay" ? [] : [`echo ${token} > ${TOKEN_FILE}`]),
   `rm -f ${MARKER} ${KEEP}`,
   "git rev-parse HEAD",
 ];
@@ -233,6 +342,10 @@ export async function seedRemoteWorkspace(
     progress?: (message: string) => void;
     /** Where the project goes; default `fresh`. */
     mode?: SeedMode;
+    /** Kept by the caller across attempts. */
+    own?: SeedOwnership;
+    /** Tests only: a shorter wait for an earlier attempt's command. */
+    settleSeconds?: number;
   } = {},
 ): Promise<SeedResult> {
   const root = await realpath(projectRoot);
@@ -244,6 +357,29 @@ export async function seedRemoteWorkspace(
     throw new SeedRefused(
       "a remote workspace needs the project to be a git work tree, and git could not list its files; run git init in the project, then try again",
     );
+  }
+  const own = options.own ?? seedOwnership();
+  const retry = own.attempted;
+  // Only the command that commits the baseline can leave a finished seed.
+  const completed = own.finishes > 0;
+  const expected = [...own.sent];
+  if (retry) {
+    const seconds = options.settleSeconds ?? SETTLE_SECONDS;
+    let output = "";
+    const settled = await sandbox.exec(settle(own.token, seconds), root, {
+      onData: (chunk) => {
+        output += chunk.toString("utf8");
+      },
+      timeout: seconds + 30,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    // Not a refusal: the next call waits again.
+    if (settled.exitCode !== 0)
+      throw new Error(
+        output.includes("piship-still-running")
+          ? "an earlier upload is still running in the sandbox; try again shortly"
+          : `the sandbox could not check an earlier upload (exit ${settled.exitCode})`,
+      );
   }
   const previous =
     mode === "overlay"
@@ -412,6 +548,17 @@ export async function seedRemoteWorkspace(
         `the project's files cannot be packed for the sandbox (${(error as Error).message})`,
       );
     }
+    for (const entry of entries)
+      if (!RESERVED.has(entry.path))
+        recordSent(own.sent, entry.path, entry.data);
+    const recovering = index === 0 && completed && mode !== "overlay";
+    if (recovering)
+      await sandbox.files.write(
+        join(root, EXPECTED),
+        // The empty last line lets an empty tree match.
+        Buffer.from(`${expected.join("\n")}\n\n`),
+        options.signal ? { signal: options.signal } : {},
+      );
     await sandbox.files.write(
       join(root, ARCHIVE),
       await gzip(packed, { level: 1 }),
@@ -427,21 +574,30 @@ export async function seedRemoteWorkspace(
         options.signal ? { signal: options.signal } : {},
       );
     let output = "";
+    own.attempted = true;
+    if (last) own.finishes++;
     const result = await sandbox.exec(
       [
-        ...(index === 0 ? prepare(mode) : []),
+        ...(index === 0 ? prepare(mode, own.token, completed) : []),
         EXTRACT,
-        ...(last ? finish(mode, autocrlf) : []),
+        ...(last ? finish(mode, autocrlf, own.token) : []),
       ].join(" && "),
       root,
       {
         onData: (chunk) => {
           output += chunk.toString("utf8");
         },
-        timeout: EXTRACT_TIMEOUT_SECONDS,
+        timeout: recovering
+          ? UPLOAD_TIMEOUT_MS / 1000
+          : EXTRACT_TIMEOUT_SECONDS,
         ...(options.signal ? { signal: options.signal } : {}),
       },
     );
+    const moved = /piship-moved:(.+)/.exec(output)?.[1];
+    if (moved)
+      options.progress?.(
+        `An earlier upload had finished without reporting back; its copy was moved to ${printable(moved)} in the sandbox`,
+      );
     if (output.includes("piship-workdir-not-empty"))
       throw new SeedRefused(
         "the sandbox's project directory is not empty, so the remote workspace cannot start from a clean baseline; set sandbox.workdir to a new directory",
