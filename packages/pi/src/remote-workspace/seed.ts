@@ -25,6 +25,12 @@ export const UPLOADED = ".piship-seed.uploaded";
 export const DROP = ".piship-seed.drop";
 /** Sent on a retry: what earlier attempts uploaded, as hashes of each path and content. */
 export const EXPECTED = ".piship-seed.expected";
+/**
+ * "<token> <pid> <kind>" of the latest seed command, renamed into place before
+ * it recovers, cleans or moves, and removed when the seed completes. Kind
+ * `reset` means a reset was about to clean; anything else is `run`.
+ */
+export const RUNNING = ".piship-seed.running";
 /** Written by the finish: which workspace instance completed this seed. Inside `.git`, so in no patch. */
 const TOKEN_FILE = ".git/piship-seed.token";
 /** How long a retry waits for an earlier attempt's command to end. */
@@ -38,6 +44,7 @@ export const RESERVED = new Set([
   UPLOADED,
   DROP,
   EXPECTED,
+  RUNNING,
 ]);
 const EXTRACT_TIMEOUT_SECONDS = 300;
 /** The upload of the whole project may be large: far longer than a file call. */
@@ -92,6 +99,10 @@ export interface SeedOwnership {
   attempted: boolean;
   /** How often the command that commits the baseline was sent. */
   finishes: number;
+  /** An earlier tree may have been moved aside, so it is still in the sandbox. */
+  moved: boolean;
+  /** A reset is known to have reached its clean: no overlay from then on. */
+  resetRan: boolean;
 }
 
 export const seedOwnership = (): SeedOwnership => ({
@@ -99,7 +110,22 @@ export const seedOwnership = (): SeedOwnership => ({
   sent: new Set(),
   attempted: false,
   finishes: 0,
+  moved: false,
+  resetRan: false,
 });
+
+/** The sandbox could not say an earlier command has ended: try again later. */
+export class SeedBusy extends Error {}
+
+/** A sandbox that traces commands, or a backend that quotes one, may echo the token. */
+function redact(error: unknown, token: string): void {
+  if (!(error instanceof Error)) return;
+  for (const key of ["message", "stack"] as const) {
+    const value = error[key];
+    if (value) error[key] = value.replaceAll(token, "[token]");
+  }
+  if (error.cause !== undefined) error.cause = undefined;
+}
 
 /** `git hash-object` of these bytes: what the sandbox compares with. */
 const blobId = (data: Buffer | string) =>
@@ -116,12 +142,13 @@ function recordSent(sent: Set<string>, path: string, data: Buffer): void {
 }
 
 /**
- * Waits for an earlier attempt's command, named by the marker. The process is
- * ours only while its command line holds the token, so a reused pid is not
- * waited for.
+ * Waits for the latest earlier command, then says whether a reset of ours ran.
+ * The process is ours only while its command line holds the token, so a reused
+ * pid is not waited for.
  */
 const settle = (token: string, seconds: number) => `
-if [ -f ${MARKER} ] && read -r t p < ${MARKER} && [ "$t" = ${token} ]; then
+record() { [ -f ${RUNNING} ] && [ ! -L ${RUNNING} ] && read -r t p k < ${RUNNING} && [ "$t" = ${token} ]; }
+if record; then
   alive() {
     if [ -r "/proc/$p/cmdline" ]; then grep -qaF ${token} "/proc/$p/cmdline"
     else ps -ww -p "$p" -o args= 2>/dev/null | grep -qF ${token}; fi
@@ -131,7 +158,20 @@ if [ -f ${MARKER} ] && read -r t p < ${MARKER} && [ "$t" = ${token} ]; then
     [ "$n" -lt ${seconds} ] || { echo piship-still-running; exit 1; }
     sleep 1; n=$((n+1))
   done
-fi`;
+fi
+if { record && [ "$k" = reset ]; } || [ "$(cat ${TOKEN_FILE} 2>/dev/null)" = ${token} ]; then echo piship-reset-ran; fi`;
+
+/**
+ * The start of every seed command. A file of the record's name that is not a
+ * record is someone else's: it is left alone and the directory refused.
+ */
+const announce = (
+  token: string,
+) => `if { [ -e ${RUNNING} ] || [ -L ${RUNNING} ]; } && ! { [ -f ${RUNNING} ] && [ ! -L ${RUNNING} ] && [ "$(wc -l < ${RUNNING})" -eq 1 ] && grep -qxE '[0-9a-f]{32} [0-9]+ [a-z]+' ${RUNNING}; }; then echo piship-workdir-not-empty; exit 1; fi
+record() { echo "${token} $$ $1" > ${RUNNING}.${token}.$$ && mv -f -- ${RUNNING}.${token}.$$ ${RUNNING}; }
+mine() { read -r t p k 2>/dev/null < ${RUNNING} && [ "$t $p" = "${token} $$" ]; }
+rm -f -- ${RUNNING}.????????????????????????????????.*
+record run || exit 1`;
 
 /**
  * A seed this instance completed: when everything beside `.git` is something it
@@ -141,7 +181,7 @@ fi`;
  * shortcut: a few processes per file; batch them if a large retry times out.
  */
 const RECOVER = [
-  `list() { find . -mindepth 1 \\( -path ./.git -o -path ./${ARCHIVE} -o -path ./${MARKER} -o -path ./${EXPECTED} \\) -prune -o -exec sh -c '`,
+  `list() { find . -mindepth 1 \\( -path ./.git -o -path ./${ARCHIVE} -o -path ./${MARKER} -o -path ./${EXPECTED} -o -path ./${RUNNING} \\) -prune -o -exec sh -c '`,
   "for p; do",
   // biome-ignore lint/suspicious/noTemplateCurlyInString: shell expansion
   '  k=$(printf %s "${p#./}" | git hash-object --stdin) || exit 1',
@@ -154,11 +194,23 @@ const RECOVER = [
   `ours() { have=$(list) || return 1; printf '%s\\n' "$have" | grep -qvxF -f ${EXPECTED}; [ $? -eq 1 ]; }`,
 ].join("\n");
 
+// Once verified, a failure is reported as one (and retried), never as a
+// directory that is not ours. `mine`: a later command has not taken over.
+// `.git` is copied, then removed with the token last, so that an interrupted
+// move across file systems still shows whose tree it is.
 const recover = (token: string) => `${RECOVER}
+inside() { case "$(cd -- "$1" && pwd -P)/" in "$(pwd -P)"/*) return 0 ;; esac; return 1; }
+destination() {
+  old=$(mktemp -d "\${TMPDIR:-/tmp}/piship-old-seed.XXXXXX") || return 1
+  inside "$old" || return 0
+  rmdir "$old" && old=$(mktemp -d /tmp/piship-old-seed.XXXXXX) && ! inside "$old"
+}
 if [ -d .git ] && [ ! -L .git ] && [ "$(cat ${TOKEN_FILE} 2>/dev/null)" = ${token} ] && ours; then
-  old=$(mktemp -d "\${TMPDIR:-/tmp}/piship-old-seed.XXXXXX") && case "$old/" in "$PWD"/*) false ;; esac &&
-  find . -mindepth 1 -maxdepth 1 ! -name .git ! -name ${ARCHIVE} ! -name ${MARKER} ! -name ${EXPECTED} -exec sh -c 'for p; do mv -- "$p" "$0/" || exit 1; done' "$old" {} + &&
-  mv -- .git "$old/" && echo "piship-moved:$old"
+  { destination && echo "piship-moving:$old" && mine &&
+    find . -mindepth 1 -maxdepth 1 ! -name .git ! -name ${ARCHIVE} ! -name ${MARKER} ! -name ${EXPECTED} ! -name ${RUNNING} -exec sh -c 'for p; do mv -- "$p" "$0/" || exit 1; done' "$old" {} + &&
+    mine && cp -Rp .git "$old/" &&
+    find .git -mindepth 1 -maxdepth 1 ! -name ${TOKEN_FILE.slice(5)} -exec rm -rf -- {} + &&
+    rm -f ${TOKEN_FILE} && rmdir .git && moved=1 && echo "piship-moved:$old"; } || { echo piship-recover-failed; exit 1; }
 fi`;
 
 function git(root: string, args: string[]): Promise<Buffer> {
@@ -185,28 +237,29 @@ export type SeedMode = "fresh" | "overlay" | "reset";
 // The extract and baseline, as specified: PREPARE runs with the first part,
 // EXTRACT with each, FINISH with the last. Each tool is checked first so a
 // template without it fails with its name.
-const CLEAN = `find . -mindepth 1 -maxdepth 1 ! -name ${ARCHIVE} ! -name ${MARKER} -exec rm -rf -- {} +`;
+const CLEAN = `find . -mindepth 1 -maxdepth 1 ! -name ${ARCHIVE} ! -name ${MARKER} ! -name ${RUNNING} -exec rm -rf -- {} +`;
 const TOOLS =
   'for t in tar gzip git; do command -v $t >/dev/null 2>&1 || { echo "piship-missing-tool:$t"; exit 127; }; done';
 const prepare = (mode: SeedMode, token: string, completed: boolean) => {
-  const mark = `echo "${token} $$" > ${MARKER}`;
-  if (mode === "overlay") return [TOOLS, mark];
+  const mark = `: > ${MARKER}`;
+  if (mode === "overlay") return [mark];
   // Our own unfinished seed (the marker) is cleaned and redone, and our own
-  // finished one is moved aside. A reset cleans anything else, too.
+  // finished one is moved aside. A reset cleans anything else too, unless it
+  // has just moved our tree: what appeared since is not ours to remove.
   const own = `[ "$(cat ${TOKEN_FILE} 2>/dev/null)" = ${token} ]`;
   const clean =
     mode === "reset"
-      ? `if [ -e ${MARKER} ] || ! ${own}; then ${CLEAN}; fi`
-      : `if [ -e ${MARKER} ]; then ${CLEAN}; fi`;
+      ? `if [ -e ${MARKER} ] || { [ -z "$moved" ] && ! ${own}; }; then mine && record reset || exit 1; ${CLEAN}; fi`
+      : `if [ -e ${MARKER} ]; then mine || exit 1; ${CLEAN}; fi`;
   return [
-    TOOLS,
+    "moved=",
     // Before the clean, so a finished seed is judged while it has no marker.
     ...(completed ? [`{ [ -e ${MARKER} ] || { ${recover(token)}\n}; }`] : []),
     clean,
     `rm -f ${EXPECTED}`,
     // The baseline holds exactly the project: a workdir with anything else in
     // it (a home directory's dotfiles) is refused.
-    `[ -z "$(ls -A | grep -v -e '^\\.piship-seed\\.tar$' -e '^\\.piship-seed\\.started$')" ] || { echo "piship-workdir-not-empty"; exit 1; }`,
+    `[ -z "$(ls -A | grep -v -e '^\\.piship-seed\\.tar$' -e '^\\.piship-seed\\.started$' -e '^\\.piship-seed\\.running$')" ] || { rm -f ${RUNNING}; echo "piship-workdir-not-empty"; exit 1; }`,
     mark,
   ];
 };
@@ -224,7 +277,7 @@ const REMOVE_STALE = [
   `git update-index --add -z --stdin < ${KEEP}`,
   'keep="$(git write-tree)"',
   'rm -f "$idx"',
-  `git add -A -- . ':(exclude)${MARKER}' ':(exclude)${KEEP}' ':(exclude)${UPLOADED}'`,
+  `git add -A -- . ':(exclude)${MARKER}' ':(exclude)${KEEP}' ':(exclude)${UPLOADED}' ':(exclude)${RUNNING}'`,
   'all="$(git write-tree)"',
   'rm -f "$idx"',
   "unset GIT_INDEX_FILE",
@@ -238,12 +291,12 @@ const finish = (mode: SeedMode, autocrlf: boolean, token: string) => [
   // tool there that writes LF changes only the lines it changed.
   ...(autocrlf ? ["git config core.autocrlf input"] : []),
   `mv ${UPLOADED} ${LIST}`,
-  `git add -A -- . ':(exclude)${MARKER}' ':(exclude)${KEEP}'`,
+  `git add -A -- . ':(exclude)${MARKER}' ':(exclude)${KEEP}' ':(exclude)${RUNNING}'`,
   "git -c user.name=piship -c user.email=piship@invalid -c commit.gpgsign=false commit -q --allow-empty -m piship-baseline",
   // Not after an overlay: its tree also holds the setup output, so a reset
   // that follows it cleans as before instead of verifying.
   ...(mode === "overlay" ? [] : [`echo ${token} > ${TOKEN_FILE}`]),
-  `rm -f ${MARKER} ${KEEP}`,
+  `rm -f ${MARKER} ${KEEP} ${RUNNING}`,
   "git rev-parse HEAD",
 ];
 
@@ -331,6 +384,18 @@ const size = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${bytes / 1024 / 1024} MiB` : `${bytes} bytes`;
 
 export async function seedRemoteWorkspace(
+  ...[sandbox, projectRoot, decide, options = {}]: Parameters<typeof seed>
+): Promise<SeedResult> {
+  const own = options.own ?? seedOwnership();
+  try {
+    return await seed(sandbox, projectRoot, decide, { ...options, own });
+  } catch (error) {
+    redact(error, own.token);
+    throw error;
+  }
+}
+
+async function seed(
   sandbox: SeedSandbox,
   projectRoot: string,
   decide: (absolutePath: string) => Promise<"allow" | "skip">,
@@ -349,7 +414,7 @@ export async function seedRemoteWorkspace(
   } = {},
 ): Promise<SeedResult> {
   const root = await realpath(projectRoot);
-  const mode = options.mode ?? "fresh";
+  let mode = options.mode ?? "fresh";
   let listing: Buffer;
   try {
     listing = await git(root, ["ls-files", "-co", "--exclude-standard", "-z"]);
@@ -375,12 +440,15 @@ export async function seedRemoteWorkspace(
     });
     // Not a refusal: the next call waits again.
     if (settled.exitCode !== 0)
-      throw new Error(
+      throw new SeedBusy(
         output.includes("piship-still-running")
           ? "an earlier upload is still running in the sandbox; try again shortly"
           : `the sandbox could not check an earlier upload (exit ${settled.exitCode})`,
       );
+    if (output.includes("piship-reset-ran")) own.resetRan = true;
   }
+  // What a reset cleared, an overlay would take for still being there.
+  if (mode === "overlay" && own.resetRan) mode = "reset";
   const previous =
     mode === "overlay"
       ? await readUploadedList(sandbox, root, options.signal)
@@ -576,11 +644,26 @@ export async function seedRemoteWorkspace(
     let output = "";
     own.attempted = true;
     if (last) own.finishes++;
-    const result = await sandbox.exec(
+    // Until the output says otherwise, a recovery may have moved a tree.
+    const movedBefore = own.moved;
+    if (recovering) own.moved = true;
+    const unmoved = () => {
+      const to = /piship-moving:(.+)/.exec(output)?.[1];
+      return output.includes("piship-recover-failed") ||
+        (to && !output.includes("piship-moved:"))
+        ? new Error(
+            `could not move the earlier upload aside in the sandbox${to ? `; part of it may be in ${printable(to)}` : ""}; the next call tries again`,
+          )
+        : undefined;
+    };
+    const running = sandbox.exec(
       [
-        ...(index === 0 ? prepare(mode, own.token, completed) : []),
-        EXTRACT,
-        ...(last ? finish(mode, autocrlf, own.token) : []),
+        TOOLS,
+        `${announce(own.token)}\n${[
+          ...(index === 0 ? prepare(mode, own.token, completed) : []),
+          EXTRACT,
+          ...(last ? finish(mode, autocrlf, own.token) : []),
+        ].join(" && ")}`,
       ].join(" && "),
       root,
       {
@@ -593,6 +676,12 @@ export async function seedRemoteWorkspace(
         ...(options.signal ? { signal: options.signal } : {}),
       },
     );
+    const result = await running.catch((error: unknown) => {
+      throw unmoved() ?? error;
+    });
+    if (!output.includes("piship-moving:")) own.moved = movedBefore;
+    const failed = unmoved();
+    if (failed) throw failed;
     const moved = /piship-moved:(.+)/.exec(output)?.[1];
     if (moved)
       options.progress?.(
@@ -610,7 +699,7 @@ export async function seedRemoteWorkspace(
     commit = output.trim().split(/\s+/).at(-1) ?? "";
     if (result.exitCode !== 0 || (last && !/^[0-9a-f]{40,64}$/.test(commit)))
       throw new Error(
-        `seeding the sandbox failed (exit ${result.exitCode}): ${printable(output.trim().slice(-300))}`,
+        `seeding the sandbox failed (exit ${result.exitCode}): ${printable(output.replaceAll(own.token, "[token]").trim().slice(-300))}`,
       );
     uploaded.push(...partPaths);
     sent += part.reduce((n, file) => n + file.size, 0);

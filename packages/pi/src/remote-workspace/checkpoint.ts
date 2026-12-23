@@ -27,6 +27,7 @@ import { foldBaseline, HostRefresh, run } from "./refresh.js";
 import {
   SEED_FILE_CAP,
   SEED_TOTAL_CAP,
+  SeedBusy,
   type SeedLookup,
   SeedRefused,
   type SeedResult,
@@ -165,8 +166,6 @@ export class RemoteWorkspace {
   readonly #options: RemoteWorkspaceOptions;
   #seed: Promise<SeedStage> | undefined;
   readonly #own = seedOwnership();
-  /** The overlay over a restored snapshot failed: later attempts reset it. */
-  #overlayFailed = false;
   /** The seed's setup and snapshot step, memoized until it succeeds or fails for good. */
   #ready: Promise<void> | undefined;
   #seeded: SeedResult | undefined;
@@ -288,20 +287,27 @@ export class RemoteWorkspace {
     // A snapshot of this host's own earlier seed holds the project already:
     // lay the current files over it. Should that fail, the sandbox is cleaned
     // and seeded as usual, and the setup runs again.
-    let restored = cache?.restored === true && !this.#overlayFailed;
+    let restored = cache?.restored === true;
     if (!this.#seed && signal?.aborted) throw new Cancelled(UPLOAD_CANCELLED);
     this.#seed ??= (
       restored
         ? seed("overlay").catch(async (error: unknown) => {
             // Cancelled: the snapshot is still good, and the next call overlays it again.
-            if (error instanceof SeedRefused || signal?.aborted) throw error;
+            // A busy sandbox is no fault of the snapshot, and after a reset
+            // ran there is no overlay left to give up.
+            if (
+              error instanceof SeedRefused ||
+              error instanceof SeedBusy ||
+              signal?.aborted ||
+              this.#own.resetRan
+            )
+              throw error;
             restored = false;
-            this.#overlayFailed = true;
             await cache?.discard();
             this.#options.notify(CACHE_NOTICE_OVERLAY);
             return seed("reset");
           })
-        : seed(this.#overlayFailed ? "reset" : "fresh")
+        : seed("fresh")
     ).then(
       async (result) => {
         this.#options.seeded(result);
@@ -318,7 +324,7 @@ export class RemoteWorkspace {
                 startedAt,
               ).catch(() => undefined)
             : undefined;
-        return { result, host, restored };
+        return { result, host, restored: restored && !this.#own.resetRan };
       },
       (error: unknown) => {
         // Remembered for every later call, cancelled or not.
@@ -360,9 +366,8 @@ export class RemoteWorkspace {
       if (
         cache?.active &&
         cache.restored !== true &&
-        // A seed sent twice may have left the earlier copy elsewhere in the
-        // sandbox, which a snapshot must not keep.
-        this.#own.finishes === 1 &&
+        // A snapshot must not keep a copy that was moved aside.
+        !this.#own.moved &&
         setup &&
         snapshot &&
         !this.#setupFailure &&

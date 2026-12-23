@@ -31,6 +31,11 @@ let rewrite: [match: string, to: string] | undefined;
 let lose: boolean;
 /** The next extract is given up on while it keeps running in the sandbox. */
 let abandon: boolean;
+let onAbandon: (() => void) | undefined;
+/** The next command holding this is rejected without ever running. */
+let drop: string | undefined;
+let commands: string[];
+let tmp: string;
 let running: ChildProcess[];
 let notices: string[];
 
@@ -51,6 +56,30 @@ beforeEach(() => {
   rewrite = undefined;
   lose = false;
   abandon = false;
+  onAbandon = undefined;
+  drop = undefined;
+  commands = [];
+  tmp = join(base, "tmp");
+  // A `mv` the test can break: it fails, or leaves a file behind, on request.
+  mkdirSync(join(base, "bin"));
+  writeFileSync(
+    join(base, "bin/mv"),
+    `#!/bin/sh
+case "$*" in *piship-old-seed*) ;; *) exec /bin/mv "$@" ;; esac
+[ -e "${base}/break-mv" ] && case "$*" in *src*) exit 1 ;; esac
+exec /bin/mv "$@"
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(base, "bin/cp"),
+    `#!/bin/sh
+/bin/cp "$@" || exit
+case "$*" in *piship-old-seed*) [ -e "${base}/late-file" ] && echo late > "${remote}/late" ;; esac
+exit 0
+`,
+    { mode: 0o755 },
+  );
   running = [];
   notices = [];
 });
@@ -78,6 +107,11 @@ const sandbox: SeedSandbox = {
   },
   exec: (command, _cwd, options) =>
     new Promise((resolve, reject) => {
+      commands.push(command);
+      if (drop && command.includes(drop)) {
+        drop = undefined;
+        return reject(new Error("connection lost"));
+      }
       let script = command;
       if (rewrite && command.includes(rewrite[0])) {
         script = command.replace(...rewrite);
@@ -86,22 +120,27 @@ const sandbox: SeedSandbox = {
       const child = spawn("/bin/bash", ["-c", script], {
         cwd: remote,
         detached: true,
-        env: { ...process.env, TMPDIR: join(base, "tmp") },
+        env: {
+          ...process.env,
+          TMPDIR: tmp,
+          PATH: `${join(base, "bin")}:${process.env.PATH}`,
+        },
       });
       running.push(child);
       child.stdout?.on("data", options.onData);
       child.stderr?.on("data", options.onData);
+      if (abandon && command.includes("tar -xzf")) {
+        abandon = false;
+        until(() => existsSync(join(base, "started"))).then(() => {
+          onAbandon?.();
+          reject(new Error("connection lost"));
+        });
+        return;
+      }
       options.signal?.addEventListener("abort", () => {
         kill(child);
         reject(new Error("aborted"));
       });
-      if (abandon && command.includes("tar -xzf")) {
-        abandon = false;
-        until(() => existsSync(join(base, "started"))).then(() =>
-          reject(new Error("connection lost")),
-        );
-        return;
-      }
       child.on("close", (exitCode) => {
         if (lose && command.includes("-m piship-baseline")) {
           lose = false;
@@ -150,7 +189,7 @@ const abandoned = async (ws: RemoteWorkspace, then: string) => {
   rewrite = ["tar -xzf", `touch ../started; ${then} && tar -xzf`];
   await expect(ws.ensureSeeded()).rejects.toThrow("connection lost");
 };
-const marker = () => join(remote, ".piship-seed.started");
+const record = () => join(remote, ".piship-seed.running");
 const token = () =>
   readFileSync(join(remote, ".git/piship-seed.token"), "utf8").trim();
 /** Every file, link and directory outside `.git` and PiShip's own names. */
@@ -178,7 +217,10 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
       },
     });
     await lost(ws);
-    const first = token();
+    // Read only when there is one, so that without the fix the retry fails.
+    const first = existsSync(join(remote, ".git/piship-seed.token"))
+      ? token()
+      : "";
     await ws.ensureSeeded();
     expect(tree()).toEqual(["a.txt=a", "src/", "src/b.txt=b"]);
     // The earlier copy is kept outside the workspace, and the user is told where.
@@ -250,7 +292,10 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
       "a symlink of its own",
       () => symlinkSync("/nowhere", join(remote, "link")),
     ],
-    ["a missing token", () => rmSync(join(remote, ".git/piship-seed.token"))],
+    [
+      "a missing token",
+      () => rmSync(join(remote, ".git/piship-seed.token"), { force: true }),
+    ],
     [
       "another token",
       () => put(remote, ".git/piship-seed.token", "0".repeat(32)),
@@ -340,10 +385,12 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
     const ws = workspace({ seedSettleSeconds: 1 });
     rewrite = ["tar -xzf", "false && tar -xzf"];
     await expect(ws.ensureSeeded()).rejects.toThrow(/seeding the sandbox/);
-    const [ours] = readFileSync(marker(), "utf8").split(" ");
+    const [ours] = existsSync(record())
+      ? readFileSync(record(), "utf8").split(" ")
+      : ["0"];
     const other = spawn("sleep", ["30"], { detached: true });
     running.push(other);
-    writeFileSync(marker(), `${ours} ${other.pid}\n`);
+    writeFileSync(record(), `${ours} ${other.pid} run\n`);
     await ws.ensureSeeded();
     expect(tree()).toContain("a.txt=a");
   });
@@ -371,6 +418,318 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
     expect(tree()).toContain("a.txt=a");
     expect(existsSync(join(remote, "out"))).toBe(false);
   });
+
+  /** Every file of the first upload, in the workspace or moved out of it. */
+  const kept = () =>
+    [remote, ...moved().map((dir) => join(base, "tmp", dir))].flatMap((dir) =>
+      tree(dir),
+    );
+
+  it.each<[string, () => void, () => void]>([
+    [
+      "moving fails partway",
+      () => writeFileSync(join(base, "break-mv"), ""),
+      () => rmSync(join(base, "break-mv")),
+    ],
+    [
+      "there is nowhere to move to",
+      () => {
+        tmp = join(base, "full");
+        writeFileSync(tmp, "");
+        // The fallback is /tmp, which a test cannot break: break the move too.
+        writeFileSync(join(base, "break-mv"), "");
+      },
+      () => {
+        tmp = join(base, "tmp");
+        rmSync(join(base, "break-mv"));
+      },
+    ],
+  ])("retries, and loses no file, when %s", async (name, broken, fixed) => {
+    const ws = workspace();
+    await lost(ws);
+    broken();
+    await expect(ws.ensureSeeded()).rejects.toThrow(
+      name === "moving fails partway"
+        ? /could not move the earlier upload.*piship-old-seed/s
+        : /could not move the earlier upload/,
+    );
+    for (const file of ["a.txt=a", "src/b.txt=b"])
+      expect(kept().join()).toContain(file.split("/").pop());
+    fixed();
+    await ws.ensureSeeded();
+    expect(tree()).toEqual(["a.txt=a", "src/", "src/b.txt=b"]);
+    expect(existsSync(record())).toBe(false);
+  });
+
+  it("recovers when only the token is left of the earlier .git", async () => {
+    const ws = workspace();
+    await lost(ws);
+    rewrite = ["rm -f .git/piship-seed.token &&", "false &&"];
+    await expect(ws.ensureSeeded()).rejects.toThrow(/could not move/);
+    expect(token()).toHaveLength(32);
+    await ws.ensureSeeded();
+    expect(tree()).toEqual(["a.txt=a", "src/", "src/b.txt=b"]);
+  });
+
+  it.each<[string, (command: string) => SeedSandbox["exec"] | undefined]>([
+    ["the shell traces its commands", () => undefined],
+    [
+      "the backend quotes the command",
+      (command) => () => Promise.reject(new Error(`cannot run: ${command}`)),
+    ],
+  ])("keeps the token out of an error when %s", async (_name, failing) => {
+    let used = "";
+    const ws = workspace({
+      sandbox: {
+        ...sandbox,
+        exec: (command, cwd, options) => {
+          used = /[0-9a-f]{32}/.exec(command)?.[0] ?? used;
+          return (
+            failing(command)?.(command, cwd, options) ??
+            sandbox.exec(`set -x; ${command} && false`, cwd, options)
+          );
+        },
+      },
+    });
+    const error = (await ws.ensureSeeded().catch((e: unknown) => e)) as Error;
+    expect(used).toHaveLength(32);
+    expect(`${error.message}\n${error.stack}`).not.toContain(used);
+  });
+
+  it("keeps a file that appears while a reset moves its earlier seed", async () => {
+    const ws = workspace({ cache: cacheOf(true) });
+    await lost(ws);
+    writeFileSync(join(base, "late-file"), "");
+    await expect(ws.ensureSeeded()).rejects.toThrow(/not empty/);
+    expect(readFileSync(join(remote, "late"), "utf8")).toBe("late\n");
+  });
+
+  it("keeps the cache when an earlier command is still running", async () => {
+    await workspace().ensureSeeded();
+    let discards = 0;
+    const cache = cacheOf(true);
+    cache.discard = async () => void discards++;
+    const ws = workspace({ cache, seedSettleSeconds: 1 });
+    const abort = new AbortController();
+    onAbandon = () => abort.abort();
+    abandon = true;
+    rewrite = [
+      "tar -xzf",
+      "touch ../started; while [ ! -e ../go ]; do sleep 0.05; done; false && tar -xzf",
+    ];
+    await expect(ws.ensureSeeded(abort.signal)).rejects.toThrow(/cancelled/);
+    const before = commands.length;
+    await expect(ws.ensureSeeded()).rejects.toThrow(/still running/);
+    expect(commands.length).toBe(before + 1);
+    expect(discards).toBe(0);
+    writeFileSync(join(base, "go"), "");
+  }, 20_000);
+
+  it("saves the cache when a second attempt follows one that failed", async () => {
+    const saved: string[] = [];
+    const ws = workspace({
+      setup: { command: "true", timeoutSeconds: 30 },
+      snapshot: async () => ({ id: "s" }),
+      cache: cacheOf(false, saved),
+    });
+    rewrite = ["git init -q", "false && git init -q"];
+    await expect(ws.ensureSeeded()).rejects.toThrow(/seeding the sandbox/);
+    await ws.ensureSeeded();
+    expect(saved).toHaveLength(1);
+  });
+
+  it.each<[string, () => string]>([
+    ["is the project directory", () => remote],
+    [
+      "is a link to the project directory",
+      () => {
+        symlinkSync(remote, join(base, "link"));
+        return join(base, "link");
+      },
+    ],
+  ])("moves outside the workspace when TMPDIR %s", async (_name, value) => {
+    const ws = workspace();
+    await lost(ws);
+    tmp = value();
+    await ws.ensureSeeded();
+    expect(tree()).toEqual(["a.txt=a", "src/", "src/b.txt=b"]);
+    // It went to the real /tmp: remove it.
+    const old = /moved to (\S+piship-old-seed\.\w+)/.exec(
+      notices.join("\n"),
+    )?.[1];
+    expect(old).toMatch(/^\/tmp\//);
+    rmSync(old as string, { recursive: true, force: true });
+  });
+
+  /** A sandbox restored from a snapshot, holding ignored setup output. */
+  const snapshot = async () => {
+    put(project, ".gitignore", "out/\n");
+    await workspace().ensureSeeded();
+    put(remote, "out/setup.log", "kept");
+  };
+  const failOverlay = () => {
+    rewrite = ["tar -xzf", "false && tar -xzf"];
+  };
+
+  it("overlays again when the reset never ran", async () => {
+    await snapshot();
+    const ws = workspace({ cache: cacheOf(true) });
+    failOverlay();
+    drop = "-exec rm -rf -- {} +";
+    await expect(ws.ensureSeeded()).rejects.toThrow("connection lost");
+    await ws.ensureSeeded();
+    expect(readFileSync(join(remote, "out/setup.log"), "utf8")).toBe("kept");
+    expect(ws.setupRestored).toBe(true);
+  });
+
+  const clean = "-exec rm -rf -- {} +";
+  /** A restored session whose reset clears the setup output and is killed. */
+  const killedReset = async () => {
+    await snapshot();
+    const ws = workspace({
+      cache: cacheOf(true),
+      setup: { command: "echo run >> ../setups", timeoutSeconds: 30 },
+    });
+    // The overlay fails, then the reset that follows it dies mid-clean.
+    let commandsSeen = commands.length;
+    rewrite = ["tar -xzf", "false && tar -xzf"];
+    const first = ws.ensureSeeded();
+    await until(() => commands.length > commandsSeen);
+    commandsSeen = commands.length;
+    rewrite = [
+      "record reset || exit 1;",
+      "record reset || exit 1; rm -rf out; kill -9 $$$$;",
+    ];
+    await expect(first).rejects.toThrow(/seeding the sandbox/);
+    expect(existsSync(join(remote, "out"))).toBe(false);
+    expect(existsSync(join(remote, ".git"))).toBe(true);
+    return ws;
+  };
+
+  it.each<[string, () => void]>([
+    ["", () => {}],
+    [
+      ", and the next attempt is interrupted too",
+      () => {
+        drop = "tar -xzf";
+      },
+    ],
+  ])("runs setup when a reset was killed mid-clean%s", async (name, next) => {
+    const ws = await killedReset();
+    next();
+    if (name)
+      await expect(ws.ensureSeeded()).rejects.toThrow("connection lost");
+    await ws.ensureSeeded();
+    expect(existsSync(join(base, "setups"))).toBe(true);
+    expect(ws.setupRestored).toBe(false);
+  });
+
+  it("does not take an overlay's record for a reset", async () => {
+    await snapshot();
+    const ws = workspace({ cache: cacheOf(true) });
+    rewrite = ["tar -xzf", "kill -9 $$$$; tar -xzf"];
+    drop = clean;
+    await expect(ws.ensureSeeded()).rejects.toThrow("connection lost");
+    if (existsSync(record()))
+      expect(readFileSync(record(), "utf8")).toMatch(/ run\n$/);
+    await ws.ensureSeeded();
+    expect(ws.setupRestored).toBe(true);
+    expect(existsSync(record())).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ["a file", () => put(remote, ".piship-seed.running", "mine\n")],
+    [
+      "a link",
+      () => symlinkSync("/nowhere", join(remote, ".piship-seed.running")),
+    ],
+    [
+      "a file beside an unfinished seed",
+      () => {
+        put(remote, ".piship-seed.started", "");
+        put(remote, ".piship-seed.running", "mine\n");
+      },
+    ],
+  ])("refuses, and keeps, %s of the record's name", async (_name, make) => {
+    make();
+    const read = () =>
+      lstatSync(record()).isSymbolicLink()
+        ? readlinkSync(record())
+        : readFileSync(record(), "utf8");
+    const before = read();
+    await expect(workspace().ensureSeeded()).rejects.toThrow(/not empty/);
+    expect(read()).toBe(before);
+  });
+
+  it("is not stopped by another instance's stale record", async () => {
+    put(remote, ".piship-seed.running", `${"0".repeat(32)} 999999 run\n`);
+    put(remote, `.piship-seed.running.${"0".repeat(32)}.7`, "");
+    await workspace().ensureSeeded();
+    expect(tree()).toContain("a.txt=a");
+    expect(existsSync(record())).toBe(false);
+  });
+
+  it("leaves no record in a directory it refuses", async () => {
+    put(remote, "foreign", "mine");
+    await expect(workspace().ensureSeeded()).rejects.toThrow(/not empty/);
+    expect(existsSync(record())).toBe(false);
+  });
+
+  /** A completed, lost seed, then a second attempt stuck before it moves. */
+  const stuckRecovery = async (ws: RemoteWorkspace) => {
+    await lost(ws);
+    abandon = true;
+    rewrite = [
+      "old=$(mktemp",
+      "touch ../started; while [ ! -e ../go ]; do sleep 0.05; done; old=$(mktemp",
+    ];
+    await expect(ws.ensureSeeded()).rejects.toThrow("connection lost");
+    return running.at(-1) as ChildProcess;
+  };
+  const exited = (child: ChildProcess) =>
+    until(() => child.exitCode !== null || child.signalCode !== null);
+
+  it.each<[string, () => void]>([
+    ["waits for the second", () => {}],
+    [
+      "cannot see the second",
+      () => {
+        if (!existsSync(record())) return;
+        const [ours] = readFileSync(record(), "utf8").split(" ");
+        writeFileSync(record(), `${ours} 999999 run\n`);
+      },
+    ],
+  ])(
+    "keeps the third attempt's seed when it %s",
+    async (_name, hide) => {
+      const ws = workspace();
+      const second = await stuckRecovery(ws);
+      hide();
+      const release = setTimeout(
+        () => writeFileSync(join(base, "go"), ""),
+        1500,
+      );
+      await ws.ensureSeeded();
+      put(remote, "agent.txt", "work");
+      clearTimeout(release);
+      writeFileSync(join(base, "go"), "");
+      await exited(second);
+      expect(tree()).toEqual([
+        "a.txt=a",
+        "agent.txt=work",
+        "src/",
+        "src/b.txt=b",
+      ]);
+    },
+    20_000,
+  );
+
+  it("waits for a recovery that is still running", async () => {
+    const ws = workspace({ seedSettleSeconds: 1 });
+    await stuckRecovery(ws);
+    await expect(ws.ensureSeeded()).rejects.toThrow(/still running/);
+    writeFileSync(join(base, "go"), "");
+  }, 20_000);
 
   it("saves no snapshot of a sandbox that holds an earlier copy", async () => {
     const saved: string[] = [];
