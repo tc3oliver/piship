@@ -19,15 +19,30 @@ import { gate, runCommand } from "./shared.js";
 const SEVERITY_ORDER = ["info", "low", "moderate", "high", "critical"];
 
 /**
- * npm's words without credentials: a registry URL's user info and query
- * string, `.npmrc` auth lines, and the token shapes PiShip redacts everywhere.
+ * npm's words without credentials: URL user info and query strings, proxy
+ * credentials written without a scheme, `.npmrc` auth values, and the token
+ * shapes PiShip redacts everywhere. The input is as long as npm makes it, so
+ * each pattern must stay linear: none may rescan a run from inside it.
  */
 const withoutCredentials = (text: string) =>
   redact(
     text
-      .replace(/\b(https?:\/\/)[^\s/?#"']*@/gi, "$1[REDACTED]@")
-      .replace(/(\bhttps?:\/\/[^\s?#"']*)\?[^\s"']*/gi, "$1?[REDACTED]")
-      .replace(/(\b_(?:auth|authToken|password)\s*=\s*)\S+/gi, "$1[REDACTED]"),
+      .replace(/:\/\/[^\s/?#"']*@/g, "://[REDACTED]@")
+      // The whole URL is matched, then cut, so a long run is read once.
+      .replace(/:\/\/[^\s"']*/g, (url) => {
+        const query = url.indexOf("?");
+        return query === -1 ? url : `${url.slice(0, query)}?[REDACTED]`;
+      })
+      // `user:password@host:port`; the port tells it from `name@version`.
+      .replace(
+        /(?<![^\s"'])((?:[\w-]+=)?)[^\s"':/@=]+:[^\s"'/]+@(?=[\w.-]+:\d)/g,
+        "$1[REDACTED]@",
+      )
+      // `.npmrc` lines, environment variables and JSON, quoted or bare.
+      .replace(
+        /(_(?:auth|authToken|password)(?:\\?["'])?\s*[=:]\s*)(?:\\?"[^"\r\n]*"?|\\?'[^'\r\n]*'?|[^\s"']\S*)/gi,
+        "$1[REDACTED]",
+      ),
   );
 
 /**
@@ -222,10 +237,29 @@ function signatureEntries(value: unknown): SignatureEntry[] | null {
 }
 
 /**
+ * npm errors that mean a signature or the signed content was checked and is
+ * not to be trusted. npm throws them instead of listing the package under
+ * `invalid`. Any other error says the check could not be made.
+ */
+const UNTRUSTED_CODES: ReadonlySet<unknown> = new Set([
+  // A registry signature or attestation names a key the registry does not offer.
+  "EMISSINGSIGNATUREKEY",
+  // The signing key had expired when the package or attestation was published.
+  "EEXPIREDSIGNATUREKEY",
+  // The signed attestation is about another package, version, or tarball.
+  "EATTESTATIONSUBJECT",
+  // The registry manifest names another package or version than requested.
+  "EMANIFESTMISMATCH",
+]);
+
+const UNTRUSTED_ACTION =
+  "Do not release this payload; investigate the package and the registry it came from. A registry mirror that serves npm's signatures must also serve their keys at `/-/npm/v1/keys`";
+
+/**
  * Apply the release signature policy to `npm audit signatures --json`
- * output. An invalid registry signature or attestation fails the build. A
- * missing signature is recorded. When npm reports that the check itself
- * could not run, the release records `unavailable` with npm's error code,
+ * output. An invalid registry signature or attestation, or an error in
+ * `UNTRUSTED_CODES`, fails the build. A missing signature is recorded. When
+ * npm reports that the check itself could not run, the release records `unavailable` with npm's error code,
  * reason and exit status. Output that is neither a report nor an npm error
  * fails closed.
  */
@@ -267,8 +301,15 @@ export function evaluateSignatures(result: CommandResult): SignatureReport {
     };
   }
   const summary = npmErrorSummary(parsed);
+  const code = value.error?.code;
+  if (UNTRUSTED_CODES.has(code))
+    throw gate(
+      "INTEGRITY_FAILED",
+      "signature",
+      `untrusted registry signature or content (${String(code)}): ${excerpt(summary ?? result.stderr)}`,
+      UNTRUSTED_ACTION,
+    );
   if (summary) {
-    const code = value.error?.code;
     const words = withoutCredentials(summary)
       .trim()
       .replace(/\s+/g, " ")
