@@ -637,6 +637,47 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
     expect(existsSync(record())).toBe(false);
   });
 
+  // Which command of the reset dies: its second part, or its third and last.
+  it.each<[string, number, string, string]>([
+    ["a middle part", 2, "tar -xzf", "kill -9 $$$$; tar -xzf"],
+    [
+      "the last part, before its token",
+      3,
+      "&& git add -A -- .",
+      "&& kill -9 $$$$ && git add -A -- .",
+    ],
+  ])(
+    "runs setup when a reset was killed in %s",
+    async (_n, at, match, to) => {
+      // Three parts: any two of these are over one part's size.
+      for (const file of ["big1", "big2", "big3"])
+        put(project, file, "x".repeat(17 * 1024 * 1024));
+      await snapshot();
+      let parts = 0;
+      const ws = workspace({
+        cache: cacheOf(true),
+        setup: { command: "echo run >> ../setups", timeoutSeconds: 30 },
+        sandbox: {
+          ...sandbox,
+          exec: (command, cwd, options) => {
+            // The overlay's first part is the first of these.
+            if (command.includes("tar -xzf") && parts++ === at)
+              rewrite = [match, to];
+            return sandbox.exec(command, cwd, options);
+          },
+        },
+      });
+      rewrite = ["tar -xzf", "false && tar -xzf"];
+      await expect(ws.ensureSeeded()).rejects.toThrow(/seeding the sandbox/);
+      expect(parts).toBe(at + 1);
+      expect(existsSync(join(remote, "out"))).toBe(false);
+      await ws.ensureSeeded();
+      expect(existsSync(join(base, "setups"))).toBe(true);
+      expect(ws.setupRestored).toBe(false);
+    },
+    30_000,
+  );
+
   it.each<[string, () => void]>([
     ["a file", () => put(remote, ".piship-seed.running", "mine\n")],
     [
@@ -663,10 +704,24 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
 
   it("is not stopped by another instance's stale record", async () => {
     put(remote, ".piship-seed.running", `${"0".repeat(32)} 999999 run\n`);
-    put(remote, `.piship-seed.running.${"0".repeat(32)}.7`, "");
     await workspace().ensureSeeded();
     expect(tree()).toContain("a.txt=a");
     expect(existsSync(record())).toBe(false);
+  });
+
+  it.each([
+    [
+      "another session's temporary record",
+      `.piship-seed.running.${"0".repeat(32)}.7`,
+    ],
+    [
+      "a file that only looks like one",
+      `.piship-seed.running.${"z".repeat(32)}.bak`,
+    ],
+  ])("keeps %s, and refuses", async (_name, file) => {
+    put(remote, file, "not ours");
+    await expect(workspace().ensureSeeded()).rejects.toThrow(/not empty/);
+    expect(readFileSync(join(remote, file), "utf8")).toBe("not ours");
   });
 
   it("leaves no record in a directory it refuses", async () => {

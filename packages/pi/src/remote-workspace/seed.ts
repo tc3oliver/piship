@@ -170,7 +170,7 @@ const announce = (
 ) => `if { [ -e ${RUNNING} ] || [ -L ${RUNNING} ]; } && ! { [ -f ${RUNNING} ] && [ ! -L ${RUNNING} ] && [ "$(wc -l < ${RUNNING})" -eq 1 ] && grep -qxE '[0-9a-f]{32} [0-9]+ [a-z]+' ${RUNNING}; }; then echo piship-workdir-not-empty; exit 1; fi
 record() { echo "${token} $$ $1" > ${RUNNING}.${token}.$$ && mv -f -- ${RUNNING}.${token}.$$ ${RUNNING}; }
 mine() { read -r t p k 2>/dev/null < ${RUNNING} && [ "$t $p" = "${token} $$" ]; }
-rm -f -- ${RUNNING}.????????????????????????????????.*
+rm -f -- ${RUNNING}.${token}.*
 record run || exit 1`;
 
 /**
@@ -701,6 +701,9 @@ async function seed(
       throw new Error(
         `seeding the sandbox failed (exit ${result.exitCode}): ${printable(output.replaceAll(own.token, "[token]").trim().slice(-300))}`,
       );
+    // A reset's first part cleans. Later parts replace its record, so the
+    // result that came back is what remembers it.
+    if (mode === "reset") own.resetRan = true;
     uploaded.push(...partPaths);
     sent += part.reduce((n, file) => n + file.size, 0);
     options.progress?.(
