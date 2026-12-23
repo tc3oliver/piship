@@ -133,7 +133,7 @@ async function open(
     [
       "schema: piship/v1alpha3",
       "app: { id: unit, name: Unit, command: unit, version: 0.1.0 }",
-      'runtime: { pi: "1.6.0" }',
+      'runtime: { pi: "1.11.0" }',
       "deployment: { mode: personal }",
       ...POLICY.flatMap((line) =>
         line === "  enforced:"
@@ -179,7 +179,7 @@ async function open(
     distributionDir: distribution,
     stateDir: join(root, "state"),
     cwd: workspace,
-    piVersion: "1.6.0",
+    piVersion: "1.11.0",
     interactive: false,
     fetch:
       options.fetch ??
@@ -2253,6 +2253,53 @@ describe.runIf(process.platform === "win32")(
   },
 );
 
+// On Windows this is the whole path to the Job Object for a shell whose
+// `commandTransport` is "env"; it runs everywhere, so no host skips it.
+describe("a command over 8 KB runs as policy approved it", () => {
+  const payload = "abcdefghij".repeat(1000);
+  const command = `printf '%s' '${payload}' > ran.txt\nprintf 'variable:%s\\n' "\${PI_BASH_COMMAND-unset}"`;
+
+  it.each(["bash", "task_start"])(
+    "through %s",
+    async (name) => {
+      const { session, workspace } = await open([], {
+        userRules: [
+          {
+            id: "me.shell",
+            action: "shell.execute",
+            resource: "**",
+            effect: "allow",
+          },
+        ],
+      });
+      const decide = vi.spyOn(session, "decide");
+      const tools = governedTools(session, workspace);
+      let output = text(await run(tool(tools, name), { command }));
+      if (name === "task_start") {
+        const id = /Task (\S+):/.exec(output)?.[1];
+        await vi.waitFor(
+          async () => {
+            // A task that already ended showed its last output with the start.
+            if (!output.includes("(exit code"))
+              output += text(await run(tool(tools, "task_output"), { id }));
+            expect(output).toContain("(exit code 0)");
+          },
+          { timeout: 20_000, interval: 100 },
+        );
+      }
+      expect(
+        decide.mock.calls
+          .filter(([action]) => action === "shell.execute")
+          .map(([, resource]) => resource),
+      ).toEqual([command]);
+      // The whole quoted argument arrived, and the shell dropped the variable.
+      expect(readFileSync(join(workspace, "ran.txt"), "utf8")).toBe(payload);
+      expect(output).toContain("variable:unset");
+    },
+    30_000,
+  );
+});
+
 const HUGE =
   process.platform === "win32"
     ? GOVERNED_READ_LIMIT_BYTES + 1
@@ -3152,7 +3199,7 @@ describe("launch metrics", () => {
           "        source: https://example.org/cite",
           `        integrity: ${integrity}`,
           "        license: MIT",
-          '        pi: ["1.6.0"]',
+          '        pi: ["1.11.0"]',
         ],
         {
           files: {

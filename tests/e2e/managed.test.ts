@@ -180,7 +180,7 @@ describe("managed distribution (local fixtures)", () => {
       schema: "piship-metrics/v1",
       versions: {
         distribution: "1.0.0",
-        pi: "1.6.0",
+        pi: "1.11.0",
         node: process.versions.node,
       },
       latency: {
