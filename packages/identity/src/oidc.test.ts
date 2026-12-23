@@ -12,9 +12,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error The deterministic fixture is plain JavaScript.
 import { startLocalServices } from "../../../examples/demo-company/fixtures/local-services.mjs";
 import {
-  OidcPkceIdentityProvider,
   identityMetadata,
   identitySecret,
+  OidcPkceIdentityProvider,
   restoreIdentitySession,
 } from "./index.js";
 
@@ -423,6 +423,40 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
           retryable: false,
         });
         expectNoSecret(error, [session.refreshToken?.reveal() ?? "missing"]);
+      },
+    );
+
+    /** The code and retryable a fault maps to on refresh or at sign-in. */
+    const outcome = async (
+      identity: OidcPkceIdentityProvider,
+      step: "refresh" | "login",
+      fault: { status: number; body: { error: string } },
+    ) => {
+      const session =
+        step === "refresh"
+          ? await identity.login({ openUrl: approve })
+          : undefined;
+      services.knobs.tokenFaults.push(fault);
+      const { code, retryable } = (await (session
+        ? identity.refresh(session)
+        : identity.login({ openUrl: approve })
+      ).catch((caught: unknown) => caught)) as PiShipError;
+      return { code, retryable };
+    };
+
+    it.each([
+      ["refresh", "server_error", "GATEWAY_UNREACHABLE", true],
+      ["refresh", "temporarily_unavailable", "GATEWAY_UNREACHABLE", true],
+      ["login", "invalid_grant", "IDENTITY_EXPIRED", false],
+    ] as const)(
+      "%s: a challenged 400 %s maps as it does without the header",
+      async (step, error, code, retryable) => {
+        const fault = { status: 400, body: { error } };
+        const plain = await outcome(provider(), step, fault);
+        expect(plain).toEqual({ code, retryable });
+        expect(await outcome(challenged(WELL_FORMED), step, fault)).toEqual(
+          plain,
+        );
       },
     );
 
