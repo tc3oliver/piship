@@ -70,6 +70,39 @@ export function toPiModels(
   });
 }
 
+/** Every `ModelRuntime` method that sends a request; each takes its options third. */
+const REQUEST_METHODS = [
+  "stream",
+  "streamSimple",
+  "complete",
+  "completeSimple",
+  "streamDeferred",
+  "fetchDeferred",
+  "cancelDeferred",
+  "generateImages",
+  "classify",
+] as const;
+
+/**
+ * Pi attributes its requests to itself (pi-ai's `utils/identity.js`), and no
+ * setting turns that off since 1.7.0. `null` replaces the attribution whoever
+ * set it; the rest of the identity, and configured headers of the same names,
+ * stay. A Pi upgrade re-reviews `identity.js` and this method list.
+ */
+function withoutAttribution(runtime: ModelRuntime): ModelRuntime {
+  type Send = (a: unknown, b: unknown, options?: object) => unknown;
+  const methods = runtime as unknown as Record<string, Send>;
+  for (const name of REQUEST_METHODS) {
+    const send = (methods[name] as Send).bind(runtime);
+    methods[name] = (a, b, options?: { identity?: object }) =>
+      send(a, b, {
+        ...options,
+        identity: { ...options?.identity, attribution: null },
+      });
+  }
+  return runtime;
+}
+
 /** An in-memory Pi credential store: managed runtimes never read ~/.pi or auth.json. */
 function isolatedCredentialStore() {
   const values = new Map<string, unknown>();
@@ -100,10 +133,12 @@ export async function createModelRuntime(
 ): Promise<{ modelRuntime: ModelRuntime; governed: GovernedRuntime | null }> {
   const { activated, access } = prepared;
   if (!activated || !access || activated.runtime.kind === "pi-native") {
-    const modelRuntime = await ModelRuntime.create({
-      authPath: join(ctx.agentDir, "auth.json"),
-      modelsPath: join(ctx.agentDir, "models.json"),
-    });
+    const modelRuntime = withoutAttribution(
+      await ModelRuntime.create({
+        authPath: join(ctx.agentDir, "auth.json"),
+        modelsPath: join(ctx.agentDir, "models.json"),
+      }),
+    );
     // The effective allowlist includes an enforced model and user narrowing,
     // not only the manifest's list. They limit selection only: the routes
     // of a selectable virtual model may still receive a request.
@@ -176,12 +211,14 @@ export async function createModelRuntime(
         !activated.incompatibleModels[id] &&
         (allowedModelIds.includes(id) || routes.has(id)),
     );
-  const modelRuntime = await ModelRuntime.create({
-    credentials: isolatedCredentialStore() as never,
-    modelsPath: null,
-    refreshOnCreate: false,
-    allowModelNetwork: false,
-  });
+  const modelRuntime = withoutAttribution(
+    await ModelRuntime.create({
+      credentials: isolatedCredentialStore() as never,
+      modelsPath: null,
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+    }),
+  );
   modelRuntime.registerProvider(activated.runtime.providerId, {
     name: ctx.metadata.app.name,
     baseUrl: activated.runtime.baseUrl ?? "",
