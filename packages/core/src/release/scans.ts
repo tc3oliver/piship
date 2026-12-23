@@ -259,9 +259,9 @@ const UNTRUSTED_ACTION =
  * Apply the release signature policy to `npm audit signatures --json`
  * output. An invalid registry signature or attestation, or an error in
  * `UNTRUSTED_CODES`, fails the build. A missing signature is recorded. When
- * npm reports that the check itself could not run, the release records `unavailable` with npm's error code,
- * reason and exit status. Output that is neither a report nor an npm error
- * fails closed.
+ * npm reports that the check itself could not run, the release records
+ * `unavailable` with npm's error code, reason and exit status. Output that is
+ * neither a report nor an npm error fails closed.
  */
 export function evaluateSignatures(result: CommandResult): SignatureReport {
   let parsed: unknown;
