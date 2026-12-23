@@ -2,9 +2,9 @@
 // module makes, the names it exports, and the constructs that find code or
 // files at run time. Dependency sharing and bundling both rest on this: a
 // module that a scan cannot account for is never rewritten.
-import { spawnSync } from "node:child_process";
 import { builtinModules, createRequire } from "node:module";
 import { join, posix, resolve } from "node:path";
+import { spawnSyncFileInput } from "../spawn-input.js";
 
 /** What one esbuild build returns, as far as a scan reads it. */
 export interface BuildResult {
@@ -89,13 +89,17 @@ export function loadEsbuild(from: string): EsbuildApi {
   const attempt = (
     builds: readonly Record<string, unknown>[],
   ): readonly BuildOutcome[] | { readonly crashed: string } => {
-    const result = spawnSync(process.execPath, ["-e", RUNNER], {
-      input: JSON.stringify({ tool, builds }),
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024 * 1024,
-      timeout: BUILD_LIMIT_MS,
-      windowsHide: true,
-    });
+    const result = spawnSyncFileInput(
+      process.execPath,
+      ["-e", RUNNER],
+      JSON.stringify({ tool, builds }),
+      {
+        encoding: "utf8",
+        maxBuffer: 1024 * 1024 * 1024,
+        timeout: BUILD_LIMIT_MS,
+        windowsHide: true,
+      },
+    );
     if (result.error || result.status !== 0)
       return { crashed: result.error?.message ?? result.stderr.trim() };
     return JSON.parse(result.stdout) as BuildOutcome[];
