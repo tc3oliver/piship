@@ -48,8 +48,21 @@ function listenError(base: URL, error: Error): PiShipError {
   );
 }
 
-/** An OAuth error code is printed only when it looks like one (RFC 6749 A.7). */
-const ERROR_CODE = /^[a-z_]{1,64}$/;
+// Registered OAuth and OpenID Connect error codes (RFC 6749, 7009, 8707, and
+// OpenID Connect Core). Any other value is provider text and is never printed.
+const ERROR_CODES = new Set(
+  `access_denied account_selection_required consent_required interaction_required
+  invalid_client invalid_grant invalid_request invalid_request_object
+  invalid_request_uri invalid_scope invalid_target login_required
+  registration_not_supported request_not_supported request_uri_not_supported
+  server_error temporarily_unavailable unauthorized_client
+  unsupported_grant_type unsupported_response_type unsupported_token_type`.split(
+    /\s+/,
+  ),
+);
+
+export const errorName = (code: string): string =>
+  ERROR_CODES.has(code) ? code : "an unrecognized error code";
 
 /**
  * Listen on the registered loopback redirect (RFC 8252 section 7.3). Only the
@@ -92,7 +105,7 @@ export async function startLoopbackReceiver(
     ) {
       refused++;
       const error = url.searchParams.get("error") ?? "";
-      if (ERROR_CODE.test(error)) providerError = error;
+      if (error) providerError = errorName(error);
       response
         .writeHead(400, html)
         .end(
