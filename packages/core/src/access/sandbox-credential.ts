@@ -39,9 +39,7 @@ import { accessStatePaths } from "./state.js";
 
 /** The remote sandbox providers a stored credential is declared for. */
 export type SandboxCredentialProvider =
-  | "custom"
-  | "e2b-compatible"
-  | "kubernetes-agent-sandbox";
+  "custom" | "e2b-compatible" | "kubernetes-agent-sandbox";
 
 /** Longest sandbox secret accepted. */
 export const SANDBOX_SECRET_MAX_LENGTH = 4096;
@@ -106,11 +104,7 @@ export interface SandboxCredentialOptions {
 }
 
 export type SandboxCredentialState =
-  | "absent"
-  | "valid"
-  | "rejected"
-  | "principal-mismatch"
-  | "origin-mismatch";
+  "absent" | "valid" | "rejected" | "principal-mismatch" | "origin-mismatch";
 
 /** Non-secret status for doctor: never the value, the reference, or the origins. */
 export interface SandboxCredentialStatus {

@@ -1,0 +1,27 @@
+// A synchronous child's `input` can hang on macOS (packages/core/src/spawn-input.ts).
+// Not caught: options built in a variable or passed through a wrapper, a computed
+// ["input"] key, a member call such as childProcess.spawnSync, an import alias.
+// Flagged wrongly: a nested `env: { input }`. Test files are skipped by full
+// path, so the rule is off when a parent directory of the repository is named
+// test or tests.
+JsCallExpression(callee=$callee) as $call where {
+  $callee <: or {
+    `spawnSync`,
+    `execSync`,
+    `execFileSync`
+  },
+  $call <: contains or {
+    JsPropertyObjectMember(),
+    JsShorthandPropertyObjectMember()
+  } as $member where {
+    $member <: or {
+      r"input",
+      r"[\"']?input[\"']?\s*:[\s\S]*"
+    }
+  },
+  $filename <: not or {
+    r".*[.]test[.].*",
+    r".*[/\\]tests?[/\\].*"
+  },
+  register_diagnostic(span=$callee, message="`input` can hang a child on macOS. Use spawnSyncFileInput, or add `// biome-ignore lint/plugin: <why this child cannot hang>`.")
+}

@@ -162,6 +162,7 @@ Every temporary directory a PiShip workflow makes is created by one helper in `@
 | `launch-check` | `piship-launch-check-XXXXXX` | OS temp directory | the candidate's launch check that an earlier PiShip ran before an update or rollback (none is made now) | by `doctor` |
 | `release-test` | `piship-release-test-XXXXXX` | OS temp directory | the required tests of `piship release` | by `doctor`, and before the tests of the next `piship release` |
 | `staging` | `.staging-XXXXXX` | the install home, and `apps/<id>` | install and update | by `doctor` |
+| `stdin` | `piship-stdin-XXXXXX` | OS temp directory | the input of a child process that reads it from a file (build scans and checks, `git apply`) | by `doctor`, and by the sweeps before a release verification or the tests of `piship release` |
 | `build` | `.piship-<distribution id>-XXXXXX` | the output directory of `piship build`, `dev`, and `test` | payload assembly (the payload is built in its `payload` subdirectory, so the marker never enters it) | only with `--reclaim-staging` |
 | `release` | `.piship-release-<distribution id>-XXXXXX` | `<output>/releases` | `piship release` (the build is assembled in a `.piship-<id>-XXXXXX/payload` staging directory inside it, lands at `<stage>/<id>`, and is then moved to `.release/payload`; the names are short because Windows cannot run an npm install script in a directory longer than 260 characters) | only with `--reclaim-staging` |
 

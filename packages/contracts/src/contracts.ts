@@ -177,11 +177,7 @@ export interface CredentialContext {
 }
 
 export type CredentialMode =
-  | "http-broker"
-  | "local-secret"
-  | "pi-native"
-  | "none"
-  | "adapter";
+  "http-broker" | "local-secret" | "pi-native" | "none" | "adapter";
 
 export interface CredentialProvider {
   readonly mode: CredentialMode;

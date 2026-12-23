@@ -9,11 +9,7 @@ import { basename } from "node:path";
 
 /** A shared lifecycle release fixture (tests/helpers/lifecycle.ts). */
 export type LifecycleFixture =
-  | "demo"
-  | "demo-system"
-  | "demo-commands"
-  | "personal"
-  | "personal-local";
+  "demo" | "demo-system" | "demo-commands" | "personal" | "personal-local";
 
 type Platform = "linux" | "darwin" | "win32";
 

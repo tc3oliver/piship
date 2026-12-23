@@ -153,12 +153,7 @@ export interface CredentialMetadata {
 }
 
 export type CredentialState =
-  | "absent"
-  | "valid"
-  | "expiring"
-  | "expired"
-  | "rejected"
-  | "delegated";
+  "absent" | "valid" | "expiring" | "expired" | "rejected" | "delegated";
 
 export interface CredentialStatus {
   readonly state: CredentialState;
@@ -195,11 +190,7 @@ export interface RejectedCredential {
  * identity is signed in.
  */
 export type CredentialRevokeReason =
-  | "logout"
-  | "replace"
-  | "lifecycle"
-  | "principal-change"
-  | "unbound";
+  "logout" | "replace" | "lifecycle" | "principal-change" | "unbound";
 
 /**
  * Outcome of a remote revocation attempt: `revoked` when the provider
@@ -208,10 +199,7 @@ export type CredentialRevokeReason =
  * when the secret store holds no secret for the credential.
  */
 export type RevocationOutcome =
-  | "revoked"
-  | "failed"
-  | "unsupported"
-  | "skipped";
+  "revoked" | "failed" | "unsupported" | "skipped";
 
 /**
  * Metadata-only lifecycle event. Details never contain secret material; they
@@ -231,10 +219,7 @@ export interface CredentialEvent {
  * `secret-deleted` after each confirmed deletion of a stored secret.
  */
 export type CredentialPhase =
-  | "secret-written"
-  | "metadata-written"
-  | "revoked"
-  | "secret-deleted";
+  "secret-written" | "metadata-written" | "revoked" | "secret-deleted";
 
 export interface CredentialManagerOptions {
   readonly distributionId: string;
@@ -334,10 +319,7 @@ export interface PendingIssuance {
  * of another kind, whose credential the broker would replay.
  */
 export type IssuanceRequest =
-  | "acquire"
-  | "renewal"
-  | "rejected"
-  | "entitlement";
+  "acquire" | "renewal" | "rejected" | "entitlement";
 const ISSUANCE_REQUESTS: readonly IssuanceRequest[] = [
   "acquire",
   "renewal",

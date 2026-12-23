@@ -28,6 +28,7 @@ export type CommandRunner = (
 export const runCommand: CommandRunner = (command, args, stdin) => {
   // This blocks the event loop for up to 30 s; keep held locks fresh first.
   touchHeldLocks();
+  // biome-ignore lint/plugin: secrets must not reach disk; the call has a 30 s limit.
   const result = spawnSync(command, [...args], {
     input: stdin ?? "",
     encoding: "utf8",

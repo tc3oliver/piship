@@ -108,6 +108,7 @@ Changes on `main` since v0.13.0; not released and not yet qualified. The highlig
 
 ### Fixed
 
+- A `piship-stdin-*` temporary directory left by an interrupted build is now removed by `doctor`, before a release verification, or before the tests of the next `piship release`. Applying a remote workspace or `sandbox pull` patch hands `git apply` a file too, so it cannot hang on macOS the same way.
 - `build` no longer hangs now and then on macOS while it pretranspiles or scans Pi packages. The child Node process read its input from `spawnSync`'s socket, where a blocking read can miss the end of input (seen on macOS 27.0); it now reads a temporary file.
 - `piship validate` warns while a manifest still uses the managed template's placeholder model `example/coder`; `init` on a non-empty directory says to choose a new one or remove a leftover; the stale-lock message for a Pi upgrade names the manifest directory in its `previous.lock` and `diff` steps.
 - `<command> uninstall --purge --yes` deletes a stored local-secret API key instead of refusing as if a broker held it; a broker-issued credential is still refused until logout.

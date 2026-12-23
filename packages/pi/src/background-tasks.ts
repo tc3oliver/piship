@@ -18,11 +18,7 @@ export type TaskRunner = (
 ) => Promise<{ exitCode: number | null }>;
 
 export type TaskStatus =
-  | "running"
-  | "exited"
-  | "stopped"
-  | "timed-out"
-  | "failed";
+  "running" | "exited" | "stopped" | "timed-out" | "failed";
 
 export interface TaskLimits {
   /** Tasks running at once. */

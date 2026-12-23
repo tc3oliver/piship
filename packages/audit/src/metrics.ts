@@ -44,9 +44,7 @@ export interface StartupLatencyMetric {
 
 /** Operations whose duration is recorded, by fixed name. */
 export type LatencyMetricKind =
-  | "identity"
-  | "credential.acquire"
-  | "credential.refresh";
+  "identity" | "credential.acquire" | "credential.refresh";
 const LATENCY_KINDS = new Set<string>([
   "identity",
   "credential.acquire",
@@ -84,10 +82,7 @@ export interface VersionsMetric {
 
 /** A sandbox workspace mode, or `UNKNOWN` for any value PiShip does not define. */
 export type WorkspaceModeMetric =
-  | "shared"
-  | "synchronized"
-  | "snapshot"
-  | "UNKNOWN";
+  "shared" | "synchronized" | "snapshot" | "UNKNOWN";
 /** A workspace verification state, or `UNKNOWN`. */
 export type WorkspaceVerificationMetric =
   | "not-required"

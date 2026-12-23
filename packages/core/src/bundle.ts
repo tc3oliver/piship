@@ -333,6 +333,7 @@ export function bundleDistribution(
     mkdirSync(runtime, { recursive: true });
     const tool = load.resolve("esbuild");
     const script = runtimeBundleScript(tool, payload, entries, runtime);
+    // biome-ignore lint/plugin: `node -` reads stdin with events, which did not hang.
     const result = spawnSync(process.execPath, ["--input-type=module", "-"], {
       input: script,
       encoding: "utf8",

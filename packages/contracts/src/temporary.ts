@@ -111,6 +111,7 @@ const MARKER_LIMIT = 4096;
  * - `build`, `release`: staging beside the output of `piship build` and
  *   `piship release`.
  * - `staging`: `.staging-*` under the install home and under `apps/<id>`.
+ * - `stdin`: the input file of a child process, under the OS temp directory.
  */
 export type TemporaryKind =
   | "sandbox"
@@ -120,7 +121,8 @@ export type TemporaryKind =
   | "release-test"
   | "build"
   | "release"
-  | "staging";
+  | "staging"
+  | "stdin";
 
 interface Shape {
   /** The name up to mkdtemp's random suffix. */
@@ -171,6 +173,10 @@ const SHAPES: Record<TemporaryKind, Shape> = {
   staging: {
     prefix: () => ".staging-",
     name: new RegExp(`^\\.staging-${RANDOM}$`),
+  },
+  stdin: {
+    prefix: () => "piship-stdin-",
+    name: new RegExp(`^piship-stdin-${RANDOM}$`),
   },
 };
 

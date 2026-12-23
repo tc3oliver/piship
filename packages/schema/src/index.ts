@@ -1085,9 +1085,7 @@ export function migrateManifestSource(
  * refused the manifest, or it does not parse, and `reason` says why.
  */
 export type MigrationVerdict =
-  | "migratable"
-  | "requires review"
-  | "cannot migrate";
+  "migratable" | "requires review" | "cannot migrate";
 
 export interface MigrationCheck {
   readonly verdict: MigrationVerdict;
