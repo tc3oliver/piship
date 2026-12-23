@@ -42,8 +42,7 @@ export interface BuildFailure {
 }
 
 export type BuildOutcome =
-  | { readonly build: BuildResult }
-  | { readonly failure: BuildFailure };
+  { readonly build: BuildResult } | { readonly failure: BuildFailure };
 
 /** The part of esbuild's API a scan uses (`esbuild` resolves it from the payload). */
 export interface EsbuildApi {

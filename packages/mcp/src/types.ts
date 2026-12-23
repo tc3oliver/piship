@@ -82,9 +82,7 @@ export type JsonRpcResponse =
     };
 
 export type JsonRpcMessage =
-  | JsonRpcRequest
-  | JsonRpcNotification
-  | JsonRpcResponse;
+  JsonRpcRequest | JsonRpcNotification | JsonRpcResponse;
 
 // ----------------------------------------------------------- transports
 
