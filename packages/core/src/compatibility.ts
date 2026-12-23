@@ -72,7 +72,7 @@ export const PI_COMPATIBILITY: Readonly<
 export const REVIEWED_INSTALL_SCRIPTS: readonly string[] = [
   // Pi 1.0.1+ ships no shrinkwrap, so these are hoisted to the top level.
   // Validates the platform binary from its optional @esbuild/* package.
-  "node_modules/esbuild@0.28.2",
+  "node_modules/esbuild@0.28.1",
   // Prints a version compatibility notice for protobufjs CLI users.
   "node_modules/protobufjs@7.6.6",
 ];
