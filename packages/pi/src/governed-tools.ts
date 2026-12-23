@@ -918,6 +918,44 @@ export function uncontainedEnvironment(
 }
 
 /**
+ * How to hand a command to Pi's shell through `sandbox.exec`, which knows only
+ * the argv and stdin transports. Newer Pi passes the command to Windows bash in
+ * a variable, because Cygwin cuts long arguments, so the command running would
+ * not be the one policy approved. Then the variable carries it, and the argument
+ * `exec` appends is the shell's own path: the `$0` Pi's spawn gives.
+ */
+export function uncontainedShellCommand(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  {
+    shell,
+    args,
+    commandTransport,
+  }: {
+    shell: string;
+    args: string[];
+    commandTransport?: "argv" | "stdin" | "env";
+  },
+) {
+  if (commandTransport === "env")
+    return {
+      command: shell,
+      // SHELL_COMMAND_ENV_VAR, which the pinned Pi does not export.
+      env: { ...env, PI_BASH_COMMAND: command },
+      shell: { shell, args },
+    };
+  return {
+    command,
+    env,
+    shell: {
+      shell,
+      args,
+      ...(commandTransport ? { commandTransport } : {}),
+    },
+  };
+}
+
+/**
  * Shell operations: policy first, then the OS sandbox when it is enforced.
  * Without an enforced sandbox the command runs as Pi would run it, and the
  * decision was control-plane only. Either way the command's output is
@@ -952,15 +990,17 @@ export function governedBashOperations(
     const env = uncontainedEnvironment(options.env, source);
     // The local Pi runner has no Windows Job Object. Use the same
     // kill-on-close supervisor as background tasks for unsandboxed bash.
-    if (process.platform === "win32")
-      return gov.sandbox.exec(command, cwd, {
+    if (process.platform === "win32") {
+      // Match Pi's Git Bash/WSL shell, not the native backend's cmd.exe.
+      const run = uncontainedShellCommand(command, env, getShellConfig());
+      return gov.sandbox.exec(run.command, cwd, {
         onData: options.onData,
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
-        env,
-        // Match Pi's Git Bash/WSL shell, not the native backend's cmd.exe.
-        shell: getShellConfig(),
+        env: run.env,
+        shell: run.shell,
       });
+    }
     return local.exec(command, cwd, { ...options, env });
   };
   return {

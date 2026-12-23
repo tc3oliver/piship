@@ -1,7 +1,7 @@
 // Pi compatibility: how Pi's find and grep tools locate fd and rg, which
 // bundled search tools rely on. Pi's tools manager looks in its own bin
-// directory, `<agent dir>/bin`, before PATH, and fixes that directory from
-// PI_CODING_AGENT_DIR when it is imported. PiShip therefore sets the variable
+// directory, `<agent dir>/bin`, before PATH. Pi before 1.7.0 fixes that
+// directory from PI_CODING_AGENT_DIR when it is imported. PiShip therefore sets the variable
 // before @piship/pi (and so Pi) is imported, and copies the payload's
 // executables there (launch/search-tools.ts). A Pi upgrade that changes
 // either behavior fails here. Each case runs Pi's public tools in a fresh
@@ -17,8 +17,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 
+const [major = 0, minor = 0] = VERSION.split(".").map(Number);
+/** Pi 1.7.0 and later read PI_CODING_AGENT_DIR at each lookup. */
+const readsAgentDirPerCall = major > 1 || (major === 1 && minor >= 7);
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const roots: string[] = [];
 afterEach(() => {
@@ -101,13 +105,14 @@ describe.skipIf(process.platform === "win32")(
       }
     });
 
-    it("fixes the agent directory at import, so it must be set before Pi loads", () => {
+    it("uses an agent directory set after Pi loads only from 1.7.0", () => {
       const paths = setup();
       const result = runPi(paths, "after-import");
       expect(result.status, result.stderr).toBe(0);
-      // Set too late, Pi keeps ~/.pi/agent/bin: the user's own directory.
-      expect(ran(paths, "home", "fd")).toBe(true);
-      expect(ran(paths, "bundled", "fd")).toBe(false);
+      // Set too late, an older Pi keeps ~/.pi/agent/bin, the user's own
+      // directory, so PiShip still sets it before Pi loads.
+      expect(ran(paths, "home", "fd")).toBe(!readsAgentDirPerCall);
+      expect(ran(paths, "bundled", "fd")).toBe(readsAgentDirPerCall);
     });
   },
 );

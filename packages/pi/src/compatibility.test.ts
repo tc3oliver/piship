@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 // Pi compatibility: every public Pi seam PiShip's managed, governance, and
 // lifecycle surfaces rely on is asserted here individually, and exercised
 // where that is cheap and deterministic (no network beyond loopback fixtures,
@@ -69,7 +70,11 @@ import {
   widenedTools,
 } from "./governance/exposure.js";
 import { GovernanceSession } from "./governance-session.js";
-import { governedTools, STATE_RULE } from "./governed-tools.js";
+import {
+  governedTools,
+  STATE_RULE,
+  uncontainedShellCommand,
+} from "./governed-tools.js";
 import { governModelRuntime, PINNED_PI_VERSION } from "./index.js";
 import {
   installCrashRedaction,
@@ -245,6 +250,30 @@ describe("Pi public SDK", () => {
       const config = upstreamPi.getShellConfig();
       expect(basename(config.shell).toLowerCase()).toMatch(/^(?:bash|sh)/);
     }
+  });
+
+  // The command policy approved must be the command the shell runs, however
+  // this Pi's shell takes it (argv, stdin, or an environment variable).
+  it("delivers a whole command to Pi's shell", () => {
+    const long = "x".repeat(9000);
+    const run = uncontainedShellCommand(
+      `printf %s '${long}'\nprintf ' %s' "$PI_BASH_COMMAND."`,
+      { ...process.env },
+      upstreamPi.getShellConfig(),
+    );
+    const stdin = run.shell.commandTransport === "stdin";
+    const result = spawnSync(
+      run.shell.shell,
+      [...run.shell.args, ...(stdin ? [] : [run.command])],
+      {
+        encoding: "utf8",
+        env: run.env,
+        ...(stdin ? { input: run.command } : {}),
+      },
+    );
+    expect(result.stderr).toBe("");
+    // The command does not leave its carrier variable to its children.
+    expect(result.stdout).toBe(`${long} .`);
   });
 
   // Managed model governance narrows these public ModelRuntime methods on the
