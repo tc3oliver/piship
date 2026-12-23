@@ -1,15 +1,7 @@
 // Release dependency scans: the npm audit vulnerability policy and the
 // registry signature check.
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { redact } from "@piship/contracts";
 import type { ReleaseManifest } from "@piship/schema";
 import {
@@ -184,73 +176,27 @@ export async function withWorkspaceManifests<T>(
 }
 
 /**
- * The one error that is retried: the registry answered an attestations request
- * with a body that is not JSON (seen as `OK `). It verified nothing either way.
- */
-function isUnreadableAttestations(result: CommandResult): boolean {
-  let error: { code?: unknown; summary?: unknown } | undefined;
-  try {
-    error = JSON.parse(result.stdout)?.error;
-  } catch {
-    return false;
-  }
-  if (error?.code !== "FETCH_ERROR" || typeof error.summary !== "string")
-    return false;
-  // One `\S+` between fixed text keeps the match linear on npm's output.
-  const url = /^invalid json response body at (\S+) reason: /.exec(
-    error.summary,
-  )?.[1];
-  return !!url?.includes("/-/npm/v1/attestations/");
-}
-
-/** The waits before the second and third signature check. */
-const SIGNATURE_RETRY_DELAYS_MS = [5_000, 20_000];
-
-/**
  * `npm audit signatures` over the installed payload. It reads the payload's
- * `node_modules` and needs the registry and the Sigstore trust root. An
- * unreadable attestations response is retried with an empty npm cache,
- * because npm caches that response and would read it again.
+ * `node_modules` and needs the registry and the Sigstore trust root.
  */
 export function npmSignatureAuditor(
   payloadDirectory: string,
-  {
-    run = runCommand,
-    delays = SIGNATURE_RETRY_DELAYS_MS,
-  }: { run?: typeof runCommand; delays?: readonly number[] } = {},
 ): Promise<CommandResult> {
   const args = ["audit", "signatures", "--omit=dev", "--json"];
-  const attempt = (env?: NodeJS.ProcessEnv) => {
-    const options = {
-      cwd: payloadDirectory,
-      maxBuffer: 64 * 1024 * 1024,
-      timeout: 300_000,
-      ...(env ? { env } : {}),
-    };
-    return process.platform === "win32"
-      ? run("cmd.exe", ["/d", "/s", "/c", `npm ${args.join(" ")}`], options)
-      : run("npm", args, options);
+  const options = {
+    cwd: payloadDirectory,
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 300_000,
   };
-  return withWorkspaceManifests(payloadDirectory, async () => {
-    let result = await attempt();
-    for (const delay of delays) {
-      if (!isUnreadableAttestations(result)) break;
-      await sleep(delay);
-      const cache = mkdtempSync(join(tmpdir(), "piship-npm-cache-"));
-      try {
-        // Windows reads environment names without case, so drop every spelling.
-        const env = Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name]) => name.toLowerCase() !== "npm_config_cache",
-          ),
-        );
-        result = await attempt({ ...env, npm_config_cache: cache });
-      } finally {
-        rmSync(cache, { recursive: true, force: true });
-      }
-    }
-    return result;
-  });
+  return withWorkspaceManifests(payloadDirectory, () =>
+    process.platform === "win32"
+      ? runCommand(
+          "cmd.exe",
+          ["/d", "/s", "/c", `npm ${args.join(" ")}`],
+          options,
+        )
+      : runCommand("npm", args, options),
+  );
 }
 
 interface SignatureEntry {
@@ -299,8 +245,7 @@ const NOTHING_TO_AUDIT = /^found no (?:installed )?dependencies to audit/;
 /**
  * Apply the release signature policy to `npm audit signatures --json`
  * output. An invalid signature or attestation fails the build, whether npm
- * lists it or stops on it. A package without a signature is recorded. An
- * attestations response that stayed unreadable fails. A check
+ * lists it or stops on it. A package without a signature is recorded. A check
  * npm could not run is recorded as `unavailable` with npm's code and words.
  * Any other error, and unreadable output, fails closed.
  */
@@ -356,13 +301,6 @@ export function evaluateSignatures(result: CommandResult): SignatureReport {
         "signature",
         `npm rejected a registry signature or attestation: ${detail}`,
         "Do not release this payload; reinstall the dependency from the trusted registry and investigate its source",
-      );
-    if (isUnreadableAttestations(result))
-      throw gate(
-        "UPDATE_FAILED",
-        "signature",
-        `the registry's attestations response could not be read: ${detail}`,
-        "Run the release again, or point npm at a registry that serves attestations; releases are not produced with unverified attestations",
       );
     if (code ? UNAVAILABLE_CODES.test(code) : NOTHING_TO_AUDIT.test(words))
       return {

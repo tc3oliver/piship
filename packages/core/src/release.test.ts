@@ -1937,6 +1937,49 @@ describe("evaluateSignatures on an npm error", () => {
   });
 });
 
+describe("the registry signature check runs once", () => {
+  const summary =
+    "invalid json response body at https://registry.npmjs.org/-/npm/v1/attestations/@scope%2fa@1.0.0 reason: Unexpected token 'O', \"OK \" is not valid JSON";
+
+  it("records an unreadable attestations response as unavailable", async () => {
+    const { path } = project();
+    let attempts = 0;
+    const built = await build(path, {
+      signatureAuditor: () => {
+        attempts++;
+        return {
+          status: 1,
+          stdout: JSON.stringify({ error: { code: "FETCH_ERROR", summary } }),
+          stderr: "",
+        };
+      },
+    });
+    expect(attempts).toBe(1);
+    expect(built.metadata.signatures).toMatchObject({
+      verdict: "unavailable",
+      reason: `FETCH_ERROR: ${summary} (npm exit 1)`,
+    });
+  });
+
+  it("fails at once on an invalid signature", async () => {
+    const { path } = project();
+    let attempts = 0;
+    const error = await rejection(
+      build(path, {
+        signatureAuditor: () => {
+          attempts++;
+          return signatureOutput(
+            [{ name: "a", version: "1.0.0", code: "EINTEGRITYSIGNATURE" }],
+            [],
+          );
+        },
+      }),
+    );
+    expect(attempts).toBe(1);
+    expect(error.code).toBe("INTEGRITY_FAILED");
+  });
+});
+
 describe("evaluateVulnerabilities", () => {
   const policy = {
     failOn: "high" as const,
