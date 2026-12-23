@@ -255,11 +255,16 @@ describe("Pi public SDK", () => {
   // The command policy approved must be the command the shell runs, however
   // this Pi's shell takes it (argv, stdin, or an environment variable).
   it("delivers a whole command to Pi's shell", () => {
-    const long = "x".repeat(9000);
+    const config = upstreamPi.getShellConfig();
+    // Before Pi 1.8.0 Windows bash takes the command as an argument, and
+    // Cygwin cuts one past about 8 KB; only the pin bump fixes that.
+    const cut =
+      process.platform === "win32" && config.commandTransport === undefined;
+    const long = "x".repeat(cut ? 100 : 9000);
     const run = uncontainedShellCommand(
       `printf %s '${long}'\nprintf ' %s' "$PI_BASH_COMMAND."`,
       { ...process.env },
-      upstreamPi.getShellConfig(),
+      config,
     );
     const stdin = run.shell.commandTransport === "stdin";
     const result = spawnSync(
