@@ -1,7 +1,8 @@
 // Run git and collect its output. runGit is internal; resolveGit is exported for Pi's remote workspace.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { openInputFile } from "./spawn-input.js";
 
 // On Windows libuv searches the working directory before PATH, so a repository
 // can plant git.exe. Resolve git from absolute PATH entries first. core cannot
@@ -31,6 +32,7 @@ export function runGit(
   args: readonly string[],
   input?: Buffer,
 ): Promise<{ stdout: Buffer; stderr: string; code: number }> {
+  if (input !== undefined) return runGitOnInput(cwd, args, input);
   return new Promise((resolve, reject) => {
     const child = execFile(
       resolveGit(),
@@ -43,6 +45,39 @@ export function runGit(
         else resolve({ stdout, stderr: stderr.toString("utf8"), code });
       },
     );
-    child.stdin?.end(input);
+    // Left open, git and what it starts (a signing prompt) wait on it.
+    child.stdin?.end();
   });
+}
+
+// git reads stdin with blocking reads, so its input is a file (openInputFile).
+// spawn, because execFile cannot take a descriptor. No output cap: what
+// `git apply` prints grows only with the patch, which the caller bounds.
+async function runGitOnInput(
+  cwd: string,
+  args: readonly string[],
+  input: Buffer,
+): Promise<{ stdout: Buffer; stderr: string; code: number }> {
+  const stdin = openInputFile(input);
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn(resolveGit(), [...args], {
+        cwd,
+        stdio: [stdin.fd, "pipe", "pipe"],
+      });
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+      child.on("error", reject);
+      child.on("close", (code) => {
+        const text = Buffer.concat(stderr).toString("utf8");
+        if (code === null)
+          reject(new Error(`Command failed: git ${args.join(" ")}\n${text}`));
+        else resolve({ stdout: Buffer.concat(stdout), stderr: text, code });
+      });
+    });
+  } finally {
+    stdin.close();
+  }
 }

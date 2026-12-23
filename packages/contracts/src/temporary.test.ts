@@ -703,7 +703,7 @@ describe("hard termination", () => {
     const made = [];
     for (const [kind, label] of [
       ["verify"], ["launch-check"], ["release-test"], ["sandbox"],
-      ["staging"], ["build", "acme"], ["release", "acme-1.0.0-linux-x64"],
+      ["staging"], ["stdin"], ["build", "acme"], ["release", "acme-1.0.0-linux-x64"],
     ]) {
       const dir = createTemporaryDirectory(process.env.ROOT, kind, label);
       writeFileSync(join(dir.path, "tool-output.txt"), "private output");
@@ -744,13 +744,14 @@ describe("hard termination", () => {
     "release-test",
     "sandbox",
     "staging",
+    "stdin",
     "build",
     "release",
   ];
 
   it("removes what a killed process left, at the next start", async () => {
     const left = await killedMidOperation();
-    expect(left).toHaveLength(7);
+    expect(left).toHaveLength(8);
     for (const path of left)
       expect(readFileSync(join(path, "tool-output.txt"), "utf8")).toBe(
         "private output",
@@ -773,7 +774,7 @@ describe("hard termination", () => {
     expect(counts).toEqual([0, 0, 0]);
     // Without the sweep the same runs pile up.
     for (let run = 0; run < 3; run += 1) await killedMidOperation();
-    expect(readdirSync(root)).toHaveLength(21);
+    expect(readdirSync(root)).toHaveLength(24);
   });
 
   it("leaves the directories of a live concurrent process alone", async () => {
@@ -806,6 +807,6 @@ describe("hard termination", () => {
       await new Promise((resolve) => child.on("exit", resolve));
     }
     // Once that process is gone too, its directories are abandoned.
-    expect(reclaimTemporaryDirectories(root, ALL).removed).toHaveLength(7);
+    expect(reclaimTemporaryDirectories(root, ALL).removed).toHaveLength(8);
   });
 });
