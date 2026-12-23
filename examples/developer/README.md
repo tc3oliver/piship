@@ -19,7 +19,7 @@ Six Pi packages, each pinned to an exact version and bound by the lock:
 | `pi-lens` 4.4.8 | Diagnostics, LSP navigation, ast-grep, formatting and lint feedback after every edit | The two skills about writing pi-lens rules |
 | `pi-background-tasks` 2.6.9 | `bg_run`, `bg_status`, `bg_logs`, `bg_kill`; `/bg` and `/jobs` | Its delegate, Fusion, and attested features, and the extension that makes requests look like Claude Code's and reads `~/.claude.json` |
 | `pi-review` 1.2.1 | `/review` and `/review-back` | Nothing |
-| `pi-browser-use` 0.12.11 | `browser_*` tools over a headless Chrome | The two skills about signing in to Google accounts |
+| `pi-browser-use` 0.12.27 | `browser_*` tools over a headless Chrome | The two skills about signing in to Google accounts |
 | `@gotgenes/pi-permission-system` 39.0.4 | The permission provider (`certified` class) | Nothing |
 
 It also turns on Pi's Codemode and tool search (`runtime.tools`), ships one instruction file (`resources/AGENTS.md`), and ships one skill (`code-review-targets`).
@@ -93,7 +93,7 @@ The decisions come from the permission provider, configured by the file the mani
 | Unknown executables | Any command not listed above, for example `ssh`, `scp`, `kubectl`, `terraform`, `brew`, `apt`, and `curl` and `wget` HTTP requests |
 | Possible secrets | A read or write of `.env` and `.env.*` (not `.example`, `.sample`, `.template`, or `.dist`), and of `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, and `.keystore` files that are not under a `fixtures`, `fixture`, `__fixtures__`, `testdata`, `test`, `tests`, or `spec` directory |
 | MCP that changes things | A tool whose name holds `create`, `update`, `delete`, `remove`, `write`, `replace`, `execute`, `merge`, `push`, `send`, `deploy`, or `drop`, and any tool the list does not recognize |
-| Browser | `browser_evaluate_script`, `browser_upload_file`, `browser_switch_mode`, `browser_setup`, and `browser_reauth` |
+| Browser | `browser_evaluate_script`, `browser_set_logpoints`, `browser_upload_file`, `browser_switch_mode`, `browser_setup`, and `browser_reauth` |
 
 ### Denied
 
@@ -181,7 +181,7 @@ Pi renames a command two packages register: pi-code's `/tasks` and the backgroun
 
 ## The browser
 
-`pi-browser-use` starts `chrome-devtools-mcp` and a headless Chrome at the start of a session and registers the `browser_*` tools. The five that act with a logged-in profile or run script ask ([asks](#asks)); the profile's own browser files are denied to the agent.
+`pi-browser-use` starts `chrome-devtools-mcp` and a headless Chrome at the start of a session and registers the `browser_*` tools. The six that act with a logged-in profile or run script ask ([asks](#asks)); the profile's own browser files are denied to the agent.
 
 - Its profile (`~/.pi/browser-profile`) and its settings are under `~/.pi`, not under DevCode's state: it ignores `PISHIP_STATE_HOME`. `purge` does not remove them, and the example's rules deny the agent that profile because it holds logged-in sessions.
 - It reads a project's `.pi/settings.json`, including `executablePath`, when the project is trusted. A repository that sets `executablePath` there makes the browser tools start a different program. A write by the agent to `.pi/settings.json` asks (above); a file the repository already ships is read as it is.

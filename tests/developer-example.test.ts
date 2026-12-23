@@ -460,6 +460,7 @@ describe("the permission provider", () => {
     const permission = seeded(personal).permission;
     for (const tool of [
       "browser_evaluate_script",
+      "browser_set_logpoints",
       "browser_upload_file",
       "browser_switch_mode",
       "browser_setup",

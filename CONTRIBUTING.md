@@ -91,6 +91,12 @@ Overrides do not reach the separate npm lockfiles under `piship.lock.d/packages/
 3. In the same directory, run `npm ls <name> --package-lock-only --legacy-peer-deps --workspaces=false` and check that every version listed equals the override.
 4. From the repository root, run `npm run relock:examples`.
 
+Three cases need something else:
+
+- **The lock is already higher than the override**, for example after a plain `npm update`. Step 2 does not bring it back down. Restore that lock first (`git restore package-lock.json package.json` in the package's directory), then run the steps.
+- **The override is the latest release**, so there is no next release to bound `--before` with. Use the current time.
+- **A dependency declares a range that excludes the override**, so step 3 cannot pass. `npm ls` in step 3 shows which packages require `<name>`, and `npm view <parent>@<version> dependencies peerDependencies` shows the range. Move that parent to a release whose range allows the override: a transitive parent with step 2 under its own name, the package the directory is for by its `version` in `piship.yaml`. If no release allows it, do not edit the lock by hand; report the version that stays in the pull request, or privately as [SECURITY.md](SECURITY.md) describes if it is affected by a vulnerability.
+
 ## Changesets and pull requests
 
 Packages are at `0.13.0`, private, and not published. Record every user-visible change in the newest section of [CHANGELOG.md](CHANGELOG.md) (`Unreleased`), and mark a behavior change as such. Changesets are optional until a publish policy exists; if you add one, use patch for a bug fix, minor for a new user-facing capability, or major for a breaking public API or schema change, and never run `changeset version`. `piship/v1` and `piship-lock/v1` are stable: an additive, backward-compatible change keeps them, and a breaking change needs a new major schema ([support policy](docs/support-policy.md)). The `piship/v1alpha1` through `piship/v1alpha6` schemas are experimental and stay accepted for the migration window; every example uses `piship/v1`. Every user-visible restriction needs its row in the [UX contract](docs/ux-contract.md). The [changesets README](.changeset/README.md) records this decision.
