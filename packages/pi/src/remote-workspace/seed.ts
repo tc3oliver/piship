@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { promisify } from "node:util";
+import { inspect, promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
 import { printable } from "@piship/contracts";
 import { resolveGit } from "@piship/core";
@@ -120,11 +120,20 @@ export class SeedBusy extends Error {}
 /** A sandbox that traces commands, or a backend that quotes one, may echo the token. */
 function redact(error: unknown, token: string): void {
   if (!(error instanceof Error)) return;
+  const hide = (key: "message" | "stack" | "cause", value: unknown) => {
+    try {
+      // Shadows a read-only getter too, such as a DOMException's.
+      Object.defineProperty(error, key, { value, configurable: true });
+    } catch {
+      // A frozen error stays as it is: it must reach the caller.
+    }
+  };
   for (const key of ["message", "stack"] as const) {
     const value = error[key];
-    if (value) error[key] = value.replaceAll(token, "[token]");
+    if (value?.includes(token)) hide(key, value.replaceAll(token, "[token]"));
   }
-  if (error.cause !== undefined) error.cause = undefined;
+  const all = { depth: Infinity, maxStringLength: Infinity };
+  if (inspect(error.cause, all).includes(token)) hide("cause", undefined);
 }
 
 /** `git hash-object` of these bytes: what the sandbox compares with. */
@@ -167,7 +176,7 @@ if { record && [ "$k" = reset ]; } || [ "$(cat ${TOKEN_FILE} 2>/dev/null)" = ${t
  */
 const announce = (
   token: string,
-) => `if { [ -e ${RUNNING} ] || [ -L ${RUNNING} ]; } && ! { [ -f ${RUNNING} ] && [ ! -L ${RUNNING} ] && [ "$(wc -l < ${RUNNING})" -eq 1 ] && grep -qxE '[0-9a-f]{32} [0-9]+ [a-z]+' ${RUNNING}; }; then echo piship-workdir-not-empty; exit 1; fi
+) => `if { [ -e ${RUNNING} ] || [ -L ${RUNNING} ]; } && ! { [ -f ${RUNNING} ] && [ ! -L ${RUNNING} ] && [ "$(wc -l < ${RUNNING})" -eq 1 ] && [ "$(grep -c '' ${RUNNING})" -eq 1 ] && grep -qxE '[0-9a-f]{32} [0-9]+ [a-z]+' ${RUNNING}; }; then echo piship-workdir-not-empty; exit 1; fi
 record() { echo "${token} $$ $1" > ${RUNNING}.${token}.$$ && mv -f -- ${RUNNING}.${token}.$$ ${RUNNING}; }
 mine() { read -r t p k 2>/dev/null < ${RUNNING} && [ "$t $p" = "${token} $$" ]; }
 rm -f -- ${RUNNING}.${token}.*

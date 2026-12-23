@@ -496,6 +496,23 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
     expect(`${error.message}\n${error.stack}`).not.toContain(used);
   });
 
+  it("passes on a DOMException, without the token", async () => {
+    let thrown: DOMException | undefined;
+    const ws = workspace({
+      sandbox: {
+        ...sandbox,
+        exec: async (command) => {
+          thrown = new DOMException(`cannot run: ${command}`, "AbortError");
+          throw thrown;
+        },
+      },
+    });
+    const error = (await ws.ensureSeeded().catch((e: unknown) => e)) as Error;
+    expect(error).toBe(thrown);
+    expect(error.name).toBe("AbortError");
+    expect(`${error.message}\n${error.stack}`).not.toMatch(/[0-9a-f]{32}/);
+  });
+
   it("keeps a file that appears while a reset moves its earlier seed", async () => {
     const ws = workspace({ cache: cacheOf(true) });
     await lost(ws);
@@ -680,6 +697,11 @@ describe.skipIf(process.platform === "win32")("seed recovery", () => {
 
   it.each<[string, () => void]>([
     ["a file", () => put(remote, ".piship-seed.running", "mine\n")],
+    [
+      "a record line followed by text",
+      () =>
+        put(remote, ".piship-seed.running", `${"0".repeat(32)} 1 run\nmine`),
+    ],
     [
       "a link",
       () => symlinkSync("/nowhere", join(remote, ".piship-seed.running")),
