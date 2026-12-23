@@ -2,6 +2,7 @@
 // registry signature check.
 import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { redact } from "@piship/contracts";
 import type { ReleaseManifest } from "@piship/schema";
 import {
   VULNERABILITY_REPORT_SCHEMA,
@@ -18,12 +19,24 @@ import { gate, runCommand } from "./shared.js";
 const SEVERITY_ORDER = ["info", "low", "moderate", "high", "critical"];
 
 /**
+ * npm's words without credentials: a registry URL's user info and query
+ * string, `.npmrc` auth lines, and the token shapes PiShip redacts everywhere.
+ */
+const withoutCredentials = (text: string) =>
+  redact(
+    text
+      .replace(/\b(https?:\/\/)[^\s/?#"']*@/gi, "$1[REDACTED]@")
+      .replace(/(\bhttps?:\/\/[^\s?#"']*)\?[^\s"']*/gi, "$1?[REDACTED]")
+      .replace(/(\b_(?:auth|authToken|password)\s*=\s*)\S+/gi, "$1[REDACTED]"),
+  );
+
+/**
  * A single-line excerpt of npm's output for a gate message, cut in the
  * middle so npm's closing "A complete log of this run can be found in:
  * <path>" keeps its whole path.
  */
 export const excerpt = (text: string) => {
-  const line = text
+  const line = withoutCredentials(text)
     .replace(/\p{Cc}+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -212,8 +225,9 @@ function signatureEntries(value: unknown): SignatureEntry[] | null {
  * Apply the release signature policy to `npm audit signatures --json`
  * output. An invalid registry signature or attestation fails the build. A
  * missing signature is recorded. When npm reports that the check itself
- * could not run, the release records `unavailable` with npm's reason.
- * Output that is neither a report nor an npm error fails closed.
+ * could not run, the release records `unavailable` with npm's error code,
+ * reason and exit status. Output that is neither a report nor an npm error
+ * fails closed.
  */
 export function evaluateSignatures(result: CommandResult): SignatureReport {
   let parsed: unknown;
@@ -225,8 +239,12 @@ export function evaluateSignatures(result: CommandResult): SignatureReport {
   const value = (parsed && typeof parsed === "object" ? parsed : {}) as {
     invalid?: unknown;
     missing?: unknown;
-    error?: { summary?: unknown };
+    error?: { code?: unknown };
   };
+  const exit =
+    result.status === null
+      ? "npm gave no exit code"
+      : `npm exit ${result.status}`;
   const invalid = signatureEntries(value.invalid);
   const missing = signatureEntries(value.missing);
   if (invalid && missing) {
@@ -248,18 +266,24 @@ export function evaluateSignatures(result: CommandResult): SignatureReport {
       missing: missing.map((item) => `${item.name}@${item.version}`).sort(),
     };
   }
-  const summary = value.error?.summary;
-  if (typeof summary === "string" && summary.trim())
+  const summary = npmErrorSummary(parsed);
+  if (summary) {
+    const code = value.error?.code;
+    const words = withoutCredentials(summary)
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 300);
     return {
       tool: SIGNATURE_TOOL,
       verdict: "unavailable",
       missing: [],
-      reason: summary.trim().replace(/\s+/g, " ").slice(0, 300),
+      reason: `${typeof code === "string" ? `${excerpt(code)}: ` : ""}${words} (${exit})`,
     };
+  }
   throw gate(
     "UPDATE_FAILED",
     "signature",
-    `the registry signature check returned no report: ${excerpt(result.stderr || result.stdout)}`,
+    `the registry signature check returned no report (${exit}): ${excerpt(result.stderr || result.stdout)}`,
     "Restore npm and registry access for the build; releases are not produced from an unreadable signature check",
   );
 }

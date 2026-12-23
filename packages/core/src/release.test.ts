@@ -1577,7 +1577,7 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));`,
       tool: "npm audit signatures --omit=dev",
       verdict: "unavailable",
       missing: [],
-      reason: "Failed to download",
+      reason: "Failed to download (npm exit 1)",
     });
   });
 
@@ -1828,7 +1828,7 @@ describe("evaluateSignatures", () => {
       tool: "npm audit signatures --omit=dev",
       verdict: "unavailable",
       missing: [],
-      reason: "found no dependencies to audit",
+      reason: "found no dependencies to audit (npm exit 1)",
     });
   });
 
@@ -1842,6 +1842,84 @@ describe("evaluateSignatures", () => {
         ),
       ),
     ).toThrow(/Release gate signature: invalid registry signatures/);
+  });
+});
+
+describe("the registry signature check on an npm error", () => {
+  const summary =
+    "invalid json response body at https://registry.npmjs.org/-/npm/v1/attestations/@scope%2fa@1.0.0 reason: Unexpected token 'O', \"OK \" is not valid JSON";
+  const failure = (code: string, text: string) => ({
+    status: 1,
+    stdout: JSON.stringify({ error: { code, summary: text, detail: "" } }),
+    stderr: "",
+  });
+
+  it("runs once for an unreadable attestations response and records it", async () => {
+    const { path } = project();
+    let attempts = 0;
+    const built = await build(path, {
+      signatureAuditor: () => {
+        attempts++;
+        return failure("FETCH_ERROR", summary);
+      },
+    });
+    expect(attempts).toBe(1);
+    expect(built.metadata.signatures).toMatchObject({
+      verdict: "unavailable",
+      reason: `FETCH_ERROR: ${summary} (npm exit 1)`,
+    });
+  });
+
+  it("fails at once on an invalid signature", async () => {
+    const { path } = project();
+    let attempts = 0;
+    const error = await rejection(
+      build(path, {
+        signatureAuditor: () => {
+          attempts++;
+          return signatureOutput(
+            [{ name: "a", version: "1.0.0", code: "EINTEGRITYSIGNATURE" }],
+            [],
+          );
+        },
+      }),
+    );
+    expect(attempts).toBe(1);
+    expect(error.code).toBe("INTEGRITY_FAILED");
+  });
+
+  it("keeps no credential in a reason or a gate message, and bounds it", () => {
+    const secrets = [
+      "hunter2pass",
+      "tokenOnlyUser",
+      "querySecret99",
+      "bm90LWEtcmVhbC1hdXRo",
+      "npm_abcdefghijklmnopqrstuvwxyz0123456789",
+      "opaqueBearer123",
+    ] as const;
+    const text = [
+      `GET https://someone:${secrets[0]}@registry.example/foo`,
+      `https://${secrets[1]}@registry.example/bar`,
+      `https://registry.example/baz?key=${secrets[2]}`,
+      `//registry.example/:_auth=${secrets[3]}`,
+      `//registry.example/:_authToken=${secrets[4]}`,
+      `authorization: Bearer ${secrets[5]}`,
+      "x".repeat(1000),
+    ].join("\n");
+    const reason = evaluateSignatures(failure("E401", text)).reason ?? "";
+    let message = "";
+    try {
+      evaluateSignatures({ status: 1, stdout: "not json", stderr: text });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("returned no report (npm exit 1)");
+    for (const secret of secrets) {
+      expect(reason).not.toContain(secret);
+      expect(message).not.toContain(secret);
+    }
+    expect(reason).toContain("registry.example/foo");
+    expect(reason.length).toBeLessThan(340);
   });
 });
 
