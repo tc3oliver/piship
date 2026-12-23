@@ -194,13 +194,13 @@ function isUnreadableAttestations(result: CommandResult): boolean {
   } catch {
     return false;
   }
-  return (
-    error?.code === "FETCH_ERROR" &&
-    typeof error.summary === "string" &&
-    /^invalid json response body at \S+\/-\/npm\/v1\/attestations\/\S+ reason: /.test(
-      error.summary,
-    )
-  );
+  if (error?.code !== "FETCH_ERROR" || typeof error.summary !== "string")
+    return false;
+  // One `\S+` between fixed text keeps the match linear on npm's output.
+  const url = /^invalid json response body at (\S+) reason: /.exec(
+    error.summary,
+  )?.[1];
+  return !!url?.includes("/-/npm/v1/attestations/");
 }
 
 /** The waits before the second and third signature check. */
