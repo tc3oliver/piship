@@ -3,6 +3,7 @@
 // where that is cheap and deterministic (no network beyond loopback fixtures,
 // no real model). A Pi upgrade that renames, removes, or changes one of these
 // seams must fail here before it can silently weaken governance.
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -69,7 +70,11 @@ import {
   widenedTools,
 } from "./governance/exposure.js";
 import { GovernanceSession } from "./governance-session.js";
-import { governedTools, STATE_RULE } from "./governed-tools.js";
+import {
+  governedTools,
+  STATE_RULE,
+  uncontainedShellCommand,
+} from "./governed-tools.js";
 import { governModelRuntime, PINNED_PI_VERSION } from "./index.js";
 import {
   installCrashRedaction,
@@ -245,6 +250,35 @@ describe("Pi public SDK", () => {
       const config = upstreamPi.getShellConfig();
       expect(basename(config.shell).toLowerCase()).toMatch(/^(?:bash|sh)/);
     }
+  });
+
+  // The command policy approved must be the command the shell runs, however
+  // this Pi's shell takes it (argv, stdin, or an environment variable).
+  it("delivers a whole command to Pi's shell", () => {
+    const config = upstreamPi.getShellConfig();
+    // Before Pi 1.8.0 Windows bash takes the command as an argument, and
+    // Cygwin cuts one past about 8 KB; only the pin bump fixes that.
+    const cut =
+      process.platform === "win32" && config.commandTransport === undefined;
+    const long = "x".repeat(cut ? 100 : 9000);
+    const run = uncontainedShellCommand(
+      `printf %s '${long}'\nprintf ' %s' "$PI_BASH_COMMAND."`,
+      { ...process.env },
+      config,
+    );
+    const stdin = run.shell.commandTransport === "stdin";
+    const result = spawnSync(
+      run.shell.shell,
+      [...run.shell.args, ...(stdin ? [] : [run.command])],
+      {
+        encoding: "utf8",
+        env: run.env,
+        ...(stdin ? { input: run.command } : {}),
+      },
+    );
+    expect(result.stderr).toBe("");
+    // The command does not leave its carrier variable to its children.
+    expect(result.stdout).toBe(`${long} .`);
   });
 
   // Managed model governance narrows these public ModelRuntime methods on the

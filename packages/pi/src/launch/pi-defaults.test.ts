@@ -189,7 +189,14 @@ describe("Pi defaults", () => {
 
   it("are read back by Pi's in-memory settings", () => {
     const settings = SettingsManager.inMemory({ ...PI_SETTINGS });
-    expect(settings.getEnableInstallTelemetry()).toBe(false);
+    // Pi 1.7.0 removed this getter and sends provider attribution headers
+    // whatever the settings say. The type lets this compile there; the
+    // expectation still fails, so a pin bump has to settle attribution.
+    const telemetry: {
+      getTuiMode(): string;
+      getEnableInstallTelemetry?(): boolean;
+    } = settings;
+    expect(telemetry.getEnableInstallTelemetry?.()).toBe(false);
     expect(settings.getLastChangelogVersion()).toBe(
       PI_SETTINGS.lastChangelogVersion,
     );

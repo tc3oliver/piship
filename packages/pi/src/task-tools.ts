@@ -24,6 +24,7 @@ import {
   piBashSpawn,
   planRefusal,
   uncontainedEnvironment,
+  uncontainedShellCommand,
 } from "./governed-tools.js";
 import { TaskRecorder } from "./task-records.js";
 
@@ -209,22 +210,33 @@ export function taskTools(
               return (
                 gov.remote?.ensureSeeded(options.signal) ?? Promise.resolve()
               ).then(() => {
-                const running = gov.sandbox.exec(command, spawn.cwd, {
-                  onData: options.onData,
-                  onSpawn: options.onSpawn,
-                  signal: options.signal,
-                  timeout: options.timeout,
-                  // The sandbox narrows an environment it contains; an
-                  // uncontained task is narrowed as the bash tool narrows it.
-                  ...(enforced
-                    ? spawn.env
-                      ? { env: spawn.env }
-                      : {}
-                    : { env: uncontainedEnvironment(spawn.env, "bash") }),
-                  ...(!enforced && platform === "win32"
-                    ? { shell: getShellConfig() }
-                    : {}),
-                });
+                // The sandbox narrows an environment it contains; an
+                // uncontained task is narrowed as the bash tool narrows it.
+                const env = enforced
+                  ? spawn.env
+                  : uncontainedEnvironment(spawn.env, "bash");
+                const shellRun =
+                  !enforced && platform === "win32"
+                    ? uncontainedShellCommand(
+                        command,
+                        env ?? {},
+                        getShellConfig(),
+                      )
+                    : undefined;
+                const running = gov.sandbox.exec(
+                  shellRun?.command ?? command,
+                  spawn.cwd,
+                  {
+                    onData: options.onData,
+                    onSpawn: options.onSpawn,
+                    signal: options.signal,
+                    timeout: options.timeout,
+                    ...(env ? { env } : {}),
+                    ...(shellRun
+                      ? { env: shellRun.env, shell: shellRun.shell }
+                      : {}),
+                  },
+                );
                 return gov.remote?.track(running) ?? running;
               });
             },

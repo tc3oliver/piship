@@ -54,6 +54,7 @@ import {
   isProtectedGitPath,
   pathClass,
   SHELL_OUTPUT_LIMIT_BYTES,
+  uncontainedShellCommand,
 } from "./governed-tools.js";
 import { modelPolicy } from "./launch/governance.js";
 import {
@@ -1330,6 +1331,36 @@ describe("governed built-in tools", () => {
     expect(await call?.({ toolName: "bash", input: {} }, context())).toEqual(
       expect.objectContaining({ block: true }),
     );
+  });
+});
+
+describe("uncontained shell command", () => {
+  const env = { KEPT: "1" };
+
+  it("leaves argv and stdin shells as they are", () => {
+    for (const config of [
+      { shell: "/bin/bash", args: ["-c"] },
+      { shell: "bash.exe", args: ["-s"], commandTransport: "stdin" as const },
+    ])
+      expect(uncontainedShellCommand("ls", env, config)).toStrictEqual({
+        command: "ls",
+        env,
+        shell: config,
+      });
+  });
+
+  it("moves the command into the variable for an env shell", () => {
+    expect(
+      uncontainedShellCommand("ls", env, {
+        shell: "bash.exe",
+        args: ["-c", "runner"],
+        commandTransport: "env",
+      }),
+    ).toStrictEqual({
+      command: "bash.exe",
+      env: { KEPT: "1", PI_BASH_COMMAND: "ls" },
+      shell: { shell: "bash.exe", args: ["-c", "runner"] },
+    });
   });
 });
 
