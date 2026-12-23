@@ -106,7 +106,7 @@ resources:
     - id: pi-browser-use
       source: npm
       package: pi-browser-use
-      version: 0.12.11
+      version: 0.12.27
       class: user
       skills: ["skills/**", "!skills/auth-bootstrap/**", "!skills/gmail-auth/**"]
 
@@ -655,6 +655,7 @@ resources:
 
               # The browser tools that act with the logged-in profile or run script.
               browser_evaluate_script: ask
+              browser_set_logpoints: ask
               browser_upload_file: ask
               browser_switch_mode: ask
               browser_setup: ask

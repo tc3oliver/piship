@@ -3,6 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "dependencies": {
-    "pi-browser-use": "0.12.11"
+    "pi-browser-use": "0.12.27"
   }
 }

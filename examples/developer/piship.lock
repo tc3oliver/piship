@@ -2,7 +2,7 @@
   "schema": "piship-lock/v1",
   "manifest": {
     "schema": "piship/v1",
-    "sha256": "sha256-c66f96f67ef407e887c304bccaafb4e5e34eac73f42e6de3aef6f37bd8d60356"
+    "sha256": "sha256-2f21727b450ceb910c5b00e5426a5689cc0ba8781774ccfbe7159a8461d0cf7e"
   },
   "app": {
     "id": "devcode",
@@ -1131,7 +1131,7 @@
             },
             "source": "npm",
             "package": "pi-browser-use",
-            "version": "0.12.11"
+            "version": "0.12.27"
           },
           {
             "id": "pi-permission-system",
@@ -1622,6 +1622,7 @@
                       "*drop*": "ask"
                     },
                     "browser_evaluate_script": "ask",
+                    "browser_set_logpoints": "ask",
                     "browser_upload_file": "ask",
                     "browser_switch_mode": "ask",
                     "browser_setup": "ask",
@@ -1991,7 +1992,7 @@
     "sandbox": "sha256-2cddd847deae4543cd9fe487fc72a1343991bd165b68e1722b7fc4a24f2ebc10",
     "audit": "sha256-6a3264a8afc7840e6501d491880321085df75c830ad4faf0fecc9aa4dcd743ed",
     "access": "sha256-1839080b63242dee1ac25e5e0d9e7378e7290eede9a12d1073b14bf056d094ba",
-    "packages": "sha256-acd34995e3efa78f14cc8a3b912dc5297a856a5c105ca06c8ebd53df773f2fe7",
+    "packages": "sha256-d892a657e4e95c6af8a62409c6217ab4e97448ac54e170b27223ab0837ad6303",
     "searchTools": "sha256-803683b927b1896d1b4259520930c401825f97740b3ea9e2bc6e1dcce49e4f34"
   },
   "updates": {
@@ -2268,12 +2269,12 @@
       "id": "pi-browser-use",
       "source": "npm",
       "class": "user",
-      "url": "https://registry.npmjs.org/pi-browser-use/-/pi-browser-use-0.12.11.tgz",
-      "version": "0.12.11",
-      "integrity": "sha512-vDC22Pu5sJv9pYk7Fvqjiaihi2BLLkqEZUyYCX3Y77v0pXZB+zt/sx+iGvyJn2iHQI5OAxfoGlH+EFo8o4idsA==",
-      "tree": "sha256-93c5fbf2cbdc25fd6ed9f4c4d2edaf2146b1fd5147ce3691884c86bd30a5f30e",
+      "url": "https://registry.npmjs.org/pi-browser-use/-/pi-browser-use-0.12.27.tgz",
+      "version": "0.12.27",
+      "integrity": "sha512-SuLRDCWA+XVIx7Y2qdEOoIVxg7rh0DDxrscdHHvUQ7NsIJwzDaCruK5iJgaSQ4sOPIgHzVKT6q4Dbsx6mm2pmQ==",
+      "tree": "sha256-631a04a2662401b9ada700f0096c4a5152e608ccef8095e2246fd119dea18795",
       "files": 68,
-      "lockfileSha256": "e2b713b1d3cbcdb8fd4d5aa0c7e278f09d3c71b9ebaefe80c5c05cdb1cc76954",
+      "lockfileSha256": "b1486c7fe584ea47a70eac6ff101c88f98bab4b30e45a9dd726345faf2da7bf0",
       "resources": [
         {
           "kind": "extensions",
@@ -2343,7 +2344,7 @@
         {
           "path": "extensions/pi-permission-system/config.json",
           "mode": "seed",
-          "sha256": "sha256-5cfdaf297f499fcde0a020805c65e986ddc25732592f69ec3a3359774293e5d9"
+          "sha256": "sha256-cc7e80ac99bab70a1a12f7b31bf9ceb067632d630a0aba62b3cbd381e240630c"
         }
       ]
     }
