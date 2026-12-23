@@ -37,6 +37,11 @@ import {
 const CHECKPOINT_TIMEOUT_SECONDS = 120;
 const SETUP_HEARTBEAT_MS = 60_000;
 const MIB = 1024 * 1024;
+const UPLOAD_CANCELLED =
+  "The upload to the sandbox was cancelled before it finished; it runs again on the next tool call.";
+
+/** The work ended for the cancellation of one caller, not for a fault of its own. */
+class Cancelled extends Error {}
 
 /**
  * The diff of everything the sandbox changed since the baseline commit, and
@@ -158,8 +163,6 @@ export class RemoteWorkspace {
   #seed: Promise<SeedStage> | undefined;
   /** The seed's setup and snapshot step, memoized until it succeeds or fails for good. */
   #ready: Promise<void> | undefined;
-  /** The signal of the call that started the pending seed or setup. */
-  #startedBy: AbortSignal | undefined;
   #seeded: SeedResult | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #changed = 0;
@@ -223,7 +226,9 @@ export class RemoteWorkspace {
   /**
    * Seed once, before the first file tool or command. A transient failure
    * retries on the next call; one a retry cannot cure (a cap, a missing tool)
-   * is remembered and fails the same way at once.
+   * is remembered and fails the same way at once. Callers share one upload and
+   * one setup, run under the signal of the caller that started it: when that
+   * caller cancels, those still waiting start it again.
    */
   async ensureSeeded(signal?: AbortSignal): Promise<void> {
     const startedAt = Date.now();
@@ -232,6 +237,25 @@ export class RemoteWorkspace {
       this.#options.notify(cache.pendingNotice);
       cache.pendingNotice = undefined;
     }
+    for (;;) {
+      try {
+        return await this.#seedOnce(signal, startedAt);
+      } catch (error) {
+        if (signal?.aborted)
+          // Whatever the shared work ended with, this caller cancelled.
+          throw error instanceof Cancelled
+            ? error
+            : new Cancelled("The tool call was cancelled.");
+        if (!(error instanceof Cancelled)) throw error;
+      }
+    }
+  }
+
+  async #seedOnce(
+    signal: AbortSignal | undefined,
+    startedAt: number,
+  ): Promise<void> {
+    const { cache } = this.#options;
     const seed = (mode: "fresh" | "overlay" | "reset") =>
       seedRemoteWorkspace(
         this.#options.sandbox,
@@ -255,11 +279,7 @@ export class RemoteWorkspace {
     // lay the current files over it. Should that fail, the sandbox is cleaned
     // and seeded as usual, and the setup runs again.
     let restored = cache?.restored === true;
-    // A cancelled call's upload may still be unwinding: let it end, then start
-    // over instead of joining it and failing with that call's cancellation.
-    if (this.#startedBy?.aborted)
-      await (this.#ready ?? this.#seed)?.catch(() => {});
-    if (!this.#seed) this.#startedBy = signal;
+    if (!this.#seed && signal?.aborted) throw new Cancelled(UPLOAD_CANCELLED);
     this.#seed ??= (
       restored
         ? seed("overlay").catch(async (error: unknown) => {
@@ -290,11 +310,10 @@ export class RemoteWorkspace {
         return { result, host, restored };
       },
       (error: unknown) => {
-        if (!(error instanceof SeedRefused)) this.#seed = undefined;
-        if (signal?.aborted)
-          throw new Error(
-            "The upload to the sandbox was cancelled before it finished; it runs again on the next tool call.",
-          );
+        // Remembered for every later call, cancelled or not.
+        if (error instanceof SeedRefused) throw error;
+        this.#seed = undefined;
+        if (signal?.aborted) throw new Cancelled(UPLOAD_CANCELLED);
         throw error;
       },
     );
@@ -302,7 +321,10 @@ export class RemoteWorkspace {
     // The setup and the snapshot are part of the seed: until they are done the
     // workspace is not `seeded`, so no checkpoint or refresh sees it half made.
     // A cancelled setup is forgotten, and the next call runs it again.
-    if (!this.#ready) this.#startedBy = signal;
+    if (!this.#ready && signal?.aborted)
+      throw new Cancelled(
+        "The tool call was cancelled after the upload to the sandbox; the next one continues from there.",
+      );
     this.#ready ??= this.#finishSeed(uploaded, signal).catch(
       (error: unknown) => {
         this.#ready = undefined;
@@ -416,7 +438,7 @@ export class RemoteWorkspace {
       clearInterval(heartbeat);
     }
     if (signal?.aborted)
-      throw new Error(
+      throw new Cancelled(
         "The sandbox setup was cancelled before it finished; it is not saved and runs again on the next tool call.",
       );
     if (problem) {

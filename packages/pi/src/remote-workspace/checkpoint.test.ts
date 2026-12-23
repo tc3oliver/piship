@@ -439,3 +439,185 @@ describe.skipIf(process.platform === "win32")("RemoteWorkspace", () => {
     ).toEqual([]);
   });
 });
+
+// Cancellation across callers that share one upload or setup. No shell: the
+// sandbox is a fake whose upload settles when the test says so.
+describe("RemoteWorkspace cancellation", () => {
+  const deferred = () => {
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<void>((ok, no) => {
+      resolve = ok;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  };
+  const cancelled = () => new Error("aborted");
+
+  /** The first upload is held until the test settles it; later ones succeed. */
+  const held = (
+    extra: Partial<ConstructorParameters<typeof RemoteWorkspace>[0]> = {},
+  ) => {
+    initProject();
+    const started = deferred();
+    const upload = deferred();
+    const calls = { uploads: 0, setups: 0 };
+    const ws = workspace("c1", undefined, {
+      refresh: false,
+      sandbox: {
+        files: {
+          ...sandbox.files,
+          write: async (_path, _data, options) => {
+            calls.uploads++;
+            options?.signal?.throwIfAborted();
+            if (calls.uploads > 1) return;
+            started.resolve();
+            await upload.promise;
+          },
+        },
+        exec: async (command, _cwd, options) => {
+          if (command === "install") {
+            if (options.signal?.aborted) throw cancelled();
+            calls.setups++;
+          } else if (command !== "git status --porcelain")
+            options.onData(Buffer.from(commitId(1)));
+          return { exitCode: 0 };
+        },
+      },
+      ...extra,
+    });
+    return { ws, calls, started: started.promise, upload };
+  };
+  const setup = { command: "install", timeoutSeconds: 30 };
+  const settled = (work: Promise<void>) =>
+    work.then(
+      () => "ok",
+      (error: Error) => error.message,
+    );
+
+  it("retries while the cancelled upload has not finished", async () => {
+    const { ws, calls, started, upload } = held();
+    const first = new AbortController();
+    const a = settled(ws.ensureSeeded(first.signal));
+    await started;
+    first.abort();
+    const b = settled(ws.ensureSeeded(new AbortController().signal));
+    expect(calls.uploads).toBe(1);
+    upload.reject(cancelled());
+    expect(await a).toMatch(/upload.*cancelled/);
+    expect(await b).toBe("ok");
+    expect(calls.uploads).toBe(2);
+  });
+
+  it("does not hand a waiting retry the cancelled setup of an upload that succeeded", async () => {
+    const { ws, calls, started, upload } = held({ setup });
+    const first = new AbortController();
+    const a = settled(ws.ensureSeeded(first.signal));
+    await started;
+    first.abort();
+    const b = settled(ws.ensureSeeded(new AbortController().signal));
+    upload.resolve();
+    expect(await a).toMatch(/cancelled/);
+    expect(await b).toBe("ok");
+    expect(calls).toEqual({ uploads: 1, setups: 1 });
+  });
+
+  it("starts no upload for a caller that is already cancelled", async () => {
+    const { ws, calls, upload } = held();
+    upload.resolve();
+    const gone = new AbortController();
+    gone.abort();
+    const a = settled(ws.ensureSeeded(gone.signal));
+    const b = settled(ws.ensureSeeded(new AbortController().signal));
+    expect(await a).toMatch(/cancelled/);
+    expect(await b).toBe("ok");
+    expect(calls.uploads).toBe(1);
+  });
+
+  it("lets a waiter that cancelled leave without taking later callers down", async () => {
+    const { ws, started, upload } = held();
+    const first = new AbortController();
+    const second = new AbortController();
+    const a = settled(ws.ensureSeeded(first.signal));
+    await started;
+    first.abort();
+    const b = settled(ws.ensureSeeded(second.signal));
+    const c = settled(ws.ensureSeeded(new AbortController().signal));
+    second.abort();
+    upload.reject(cancelled());
+    expect(await a).toMatch(/cancelled/);
+    expect(await b).toMatch(/cancelled/);
+    expect(await c).toBe("ok");
+  });
+
+  it("starts the upload again for callers that joined one its initiator cancelled", async () => {
+    const { ws, calls, started, upload } = held();
+    const first = new AbortController();
+    const a = settled(ws.ensureSeeded(first.signal));
+    await started;
+    const b = settled(ws.ensureSeeded(new AbortController().signal));
+    const c = settled(ws.ensureSeeded());
+    first.abort();
+    upload.reject(cancelled());
+    expect(await a).toMatch(/upload.*cancelled/);
+    expect([await b, await c]).toEqual(["ok", "ok"]);
+    expect(calls.uploads).toBe(2);
+  });
+
+  it("runs the setup again for callers that joined one its initiator cancelled", async () => {
+    const running = deferred();
+    const hold = deferred();
+    let setups = 0;
+    const { ws } = held({
+      setup,
+      sandbox: {
+        files: { ...sandbox.files, write: async () => {} },
+        exec: async (command, _cwd, options) => {
+          if (command === "install") {
+            if (++setups === 1) {
+              running.resolve();
+              await hold.promise;
+            }
+          } else if (command !== "git status --porcelain")
+            options.onData(Buffer.from(commitId(1)));
+          return { exitCode: 0 };
+        },
+      },
+    });
+    const first = new AbortController();
+    const a = settled(ws.ensureSeeded(first.signal));
+    await running.promise;
+    const b = settled(ws.ensureSeeded(new AbortController().signal));
+    first.abort();
+    hold.reject(cancelled());
+    expect(await a).toMatch(/setup was cancelled/);
+    expect(await b).toBe("ok");
+    expect(setups).toBe(2);
+  });
+
+  it("keeps a permanent refusal when its caller cancelled at the same moment", async () => {
+    const deciding = deferred();
+    const decision = deferred();
+    const { ws, calls } = held({
+      seedLimits: { maxTotalMiB: 1 },
+      decide: async () => {
+        deciding.resolve();
+        await decision.promise;
+        return "allow";
+      },
+    });
+    writeFileSync(join(project, "big.bin"), Buffer.alloc(2 * 1024 * 1024));
+    const first = new AbortController();
+    const a = settled(ws.ensureSeeded(first.signal));
+    await deciding.promise;
+    const b = settled(ws.ensureSeeded(new AbortController().signal));
+    first.abort();
+    decision.resolve();
+    const message = await a;
+    expect(message).toMatch(/cancelled/);
+    expect(message).not.toMatch(/next tool call/);
+    expect(await b).toMatch(/total cap/);
+    expect(await settled(ws.ensureSeeded())).toMatch(/total cap/);
+    expect(calls.uploads).toBe(0);
+  });
+});
