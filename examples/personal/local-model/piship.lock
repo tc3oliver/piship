@@ -18,7 +18,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.6.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "05ff57db14dd64bfcedb260c71a02f77dbeecac32ea95c6b5bb82b514701968b",
+    "npmLockSha256": "8ef96af8d25cd8d2b7ac218c666b02ebd3f220bd548d50a6dd5a3162c399c9c5",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -871,9 +871,9 @@
       },
       {
         "path": "node_modules/semver",
-        "version": "7.8.5",
-        "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
-        "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz"
+        "version": "7.8.6",
+        "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz"
       },
       {
         "path": "node_modules/shebang-command",
@@ -913,9 +913,9 @@
       },
       {
         "path": "node_modules/undici",
-        "version": "8.12.4",
-        "integrity": "sha512-8Mx+uNKKER2bA4AdtedkqRbwUCIJFr2nJckXRe5yrDqzePqwLP7VNcctN8/XdmDSbF7mS+jJKIszlL+vbam1VA==",
-        "resolved": "https://registry.npmjs.org/undici/-/undici-8.12.4.tgz"
+        "version": "8.14.1",
+        "integrity": "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==",
+        "resolved": "https://registry.npmjs.org/undici/-/undici-8.14.1.tgz"
       },
       {
         "path": "node_modules/undici-types",

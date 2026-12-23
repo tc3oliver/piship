@@ -18,7 +18,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.6.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "05ff57db14dd64bfcedb260c71a02f77dbeecac32ea95c6b5bb82b514701968b",
+    "npmLockSha256": "8ef96af8d25cd8d2b7ac218c666b02ebd3f220bd548d50a6dd5a3162c399c9c5",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -871,9 +871,9 @@
       },
       {
         "path": "node_modules/semver",
-        "version": "7.8.5",
-        "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
-        "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz"
+        "version": "7.8.6",
+        "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz"
       },
       {
         "path": "node_modules/shebang-command",
@@ -913,9 +913,9 @@
       },
       {
         "path": "node_modules/undici",
-        "version": "8.12.4",
-        "integrity": "sha512-8Mx+uNKKER2bA4AdtedkqRbwUCIJFr2nJckXRe5yrDqzePqwLP7VNcctN8/XdmDSbF7mS+jJKIszlL+vbam1VA==",
-        "resolved": "https://registry.npmjs.org/undici/-/undici-8.12.4.tgz"
+        "version": "8.14.1",
+        "integrity": "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==",
+        "resolved": "https://registry.npmjs.org/undici/-/undici-8.14.1.tgz"
       },
       {
         "path": "node_modules/undici-types",
@@ -1986,7 +1986,7 @@
     "sandbox": "sha256-2cddd847deae4543cd9fe487fc72a1343991bd165b68e1722b7fc4a24f2ebc10",
     "audit": "sha256-6a3264a8afc7840e6501d491880321085df75c830ad4faf0fecc9aa4dcd743ed",
     "access": "sha256-1839080b63242dee1ac25e5e0d9e7378e7290eede9a12d1073b14bf056d094ba",
-    "packages": "sha256-c4eb666870279266478fa76f90375078b7f229e487eb4f19982513ca230458d6",
+    "packages": "sha256-4380885302d75505777df068dc4b59830d3c14ac90c7d0c37a9319d4a8cbb536",
     "searchTools": "sha256-803683b927b1896d1b4259520930c401825f97740b3ea9e2bc6e1dcce49e4f34"
   },
   "updates": {
@@ -2030,7 +2030,7 @@
       "integrity": "sha512-9hAFZP6cpIe/a0xAAv9bRGhncXYVV5B8KO5SCrEZHMedDy4cIXywhst5VmVS8B31UBPEoqX4NdrihAI1C8v0zg==",
       "tree": "sha256-141efdb6e6d0501431d552c04578756d8ce0fd9e397f2605b613748540faa3cf",
       "files": 105,
-      "lockfileSha256": "b345ae903fbe2c5068bf86dc5606e47e5d17c1b88934e51d8819423534a84911",
+      "lockfileSha256": "abbf5cbfd7432213f453b181b21657b8339958bb673e1bbd1ed588d17022c085",
       "resources": [
         {
           "kind": "extensions",
@@ -2268,7 +2268,7 @@
       "integrity": "sha512-vDC22Pu5sJv9pYk7Fvqjiaihi2BLLkqEZUyYCX3Y77v0pXZB+zt/sx+iGvyJn2iHQI5OAxfoGlH+EFo8o4idsA==",
       "tree": "sha256-93c5fbf2cbdc25fd6ed9f4c4d2edaf2146b1fd5147ce3691884c86bd30a5f30e",
       "files": 68,
-      "lockfileSha256": "faac8c968b9745d4d5f3d9cb2df3d50aae9d596efe7e7a786d57e07839aadbcf",
+      "lockfileSha256": "e2b713b1d3cbcdb8fd4d5aa0c7e278f09d3c71b9ebaefe80c5c05cdb1cc76954",
       "resources": [
         {
           "kind": "extensions",
