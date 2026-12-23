@@ -5,11 +5,9 @@ import { PI_SIBLING_PINS, PINNED_PI_VERSION } from "@piship/pi";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = new URL("../../", import.meta.url);
-// Security pins for dependencies Pi pins to an advisory-affected version
-// (cross-spawn, minimatch, semver), and for the test runner's vite.
+// Security pins for a dependency Pi pins to an advisory-affected version
+// (semver), and for the test runner's vite.
 const SECURITY_PINS = {
-  "cross-spawn": "7.1.2",
-  minimatch: "11.0.10",
   semver: "7.8.6",
   vite: "8.3.7",
 };

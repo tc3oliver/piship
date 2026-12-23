@@ -120,8 +120,8 @@ mcp:
       transport: stdio
       module: ./resources/mcp/notes-server.mjs   # copy it first, see below
 models:
-  default: anthropic/claude-sonnet-4-5       # provider/model, as Pi lists it
-  allowed: [anthropic/claude-sonnet-4-5]
+  default: anthropic/claude-sonnet-4-6       # provider/model, as Pi lists it
+  allowed: [anthropic/claude-sonnet-4-6]
 policy:
   defaults:
     - { id: ask-push-main, action: git.push, resource: origin/main, effect: ask }

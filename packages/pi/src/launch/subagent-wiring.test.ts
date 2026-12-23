@@ -197,7 +197,7 @@ describe("resuming a session", () => {
       metrics: undefined,
       access: null,
       activated: {
-        selectedModel: "anthropic/claude-sonnet-4-5",
+        selectedModel: "anthropic/claude-sonnet-4-6",
         runtime: { kind: "pi-native" },
         config: { values: {}, entries: [] },
       },
@@ -268,7 +268,7 @@ describe("resuming a session", () => {
     const first = SessionManager.create(process.cwd(), dir);
     first.appendMessage({ role: "user", content: "hi", timestamp: 1 });
     base.activated.config = {
-      values: { model: "anthropic/claude-sonnet-4-5" },
+      values: { model: "anthropic/claude-sonnet-4-6" },
       entries: [{ key: "model", source: "user-preference" }],
     };
     await expect(
@@ -283,7 +283,7 @@ describe("resuming a session", () => {
   });
 
   it("starts on the model --model names", async () => {
-    await resume("anthropic/claude-sonnet-4-5");
+    await resume("anthropic/claude-sonnet-4-6");
     expect(seen.session).toHaveProperty("model");
   });
 
@@ -294,7 +294,7 @@ describe("resuming a session", () => {
       "Could not restore model openai/gone. Using x/y",
     );
     expect(setModel).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "claude-sonnet-4-5" }),
+      expect.objectContaining({ id: "claude-sonnet-4-6" }),
     );
     expect(notices.join("\n")).toContain("could not be restored");
   });

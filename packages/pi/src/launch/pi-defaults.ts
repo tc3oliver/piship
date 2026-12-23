@@ -14,11 +14,10 @@ import { isWithin } from "@piship/sandbox";
 /**
  * Settings for the in-memory `SettingsManager` of every session. The store is
  * new on each launch, so without `lastChangelogVersion` Pi takes every
- * session for a fresh install and reports it to pi.dev.
+ * session for a fresh install. Provider attribution headers have no Pi
+ * setting; `model-runtime.ts` turns them off on the requests.
  */
 export const PI_SETTINGS = {
-  // No install or update report, and no provider attribution headers.
-  enableInstallTelemetry: false,
   lastChangelogVersion: VERSION,
   // No Pi logo, Pi key hints, or Pi resource listing at startup.
   quietStartup: true,
@@ -50,7 +49,6 @@ export function piSettings(cacheWarming: CacheWarmingMode, tui?: AppTui) {
  * inherited `PI_*` variable:
  * - no pi.dev version check and its "Run `pi update`" notice: a
  *   distribution's Pi changes only with a release of its own;
- * - no install telemetry;
  * - Pi's agent directory (its crash log and the `fd` and `rg` it downloads)
  *   in the distribution's state, never the user's `~/.pi/agent`;
  * - managed: offline, so Pi makes no request of its own (model catalog
@@ -65,7 +63,6 @@ export function applyPiEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
   env.PI_SKIP_VERSION_CHECK = "1";
-  env.PI_TELEMETRY = "0";
   env.PI_CODING_AGENT_DIR = agentDir;
   // jiti reads a cached file back after checking only a hash of the source,
   // so whoever can write the directory chooses the code that runs.

@@ -158,6 +158,8 @@ export class RemoteWorkspace {
   #seed: Promise<SeedStage> | undefined;
   /** The seed's setup and snapshot step, memoized until it succeeds or fails for good. */
   #ready: Promise<void> | undefined;
+  /** The signal of the call that started the pending seed or setup. */
+  #startedBy: AbortSignal | undefined;
   #seeded: SeedResult | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #changed = 0;
@@ -253,6 +255,11 @@ export class RemoteWorkspace {
     // lay the current files over it. Should that fail, the sandbox is cleaned
     // and seeded as usual, and the setup runs again.
     let restored = cache?.restored === true;
+    // A cancelled call's upload may still be unwinding: let it end, then start
+    // over instead of joining it and failing with that call's cancellation.
+    if (this.#startedBy?.aborted)
+      await (this.#ready ?? this.#seed)?.catch(() => {});
+    if (!this.#seed) this.#startedBy = signal;
     this.#seed ??= (
       restored
         ? seed("overlay").catch(async (error: unknown) => {
@@ -295,6 +302,7 @@ export class RemoteWorkspace {
     // The setup and the snapshot are part of the seed: until they are done the
     // workspace is not `seeded`, so no checkpoint or refresh sees it half made.
     // A cancelled setup is forgotten, and the next call runs it again.
+    if (!this.#ready) this.#startedBy = signal;
     this.#ready ??= this.#finishSeed(uploaded, signal).catch(
       (error: unknown) => {
         this.#ready = undefined;

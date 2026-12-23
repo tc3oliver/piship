@@ -33,12 +33,11 @@ function withTemp(run: (root: string) => void): void {
 }
 
 describe("Pi defaults", () => {
-  it("turns off the version check and telemetry and keeps Pi's agent directory in state", () => {
+  it("turns off the version check and keeps Pi's agent directory in state", () => {
     const env: NodeJS.ProcessEnv = {};
     applyPiEnvironment("/state/agent", "personal", false, env);
     expect(env).toEqual({
       PI_SKIP_VERSION_CHECK: "1",
-      PI_TELEMETRY: "0",
       PI_CODING_AGENT_DIR: "/state/agent",
       JITI_RESPECT_TMPDIR_ENV: "1",
       JITI_FS_CACHE: "false",
@@ -189,14 +188,6 @@ describe("Pi defaults", () => {
 
   it("are read back by Pi's in-memory settings", () => {
     const settings = SettingsManager.inMemory({ ...PI_SETTINGS });
-    // Pi 1.7.0 removed this getter and sends provider attribution headers
-    // whatever the settings say. The type lets this compile there; the
-    // expectation still fails, so a pin bump has to settle attribution.
-    const telemetry: {
-      getTuiMode(): string;
-      getEnableInstallTelemetry?(): boolean;
-    } = settings;
-    expect(telemetry.getEnableInstallTelemetry?.()).toBe(false);
     expect(settings.getLastChangelogVersion()).toBe(
       PI_SETTINGS.lastChangelogVersion,
     );
