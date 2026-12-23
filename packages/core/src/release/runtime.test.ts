@@ -2,6 +2,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -257,6 +258,36 @@ describe("runtime release", () => {
       message: expect.stringMatching(/runtime-version failed/),
       userAction: expect.stringMatching(/rebuild PiShip/),
     });
+  });
+
+  it("leaves no runtime release when signature data cannot be read", async () => {
+    const outputRoot = temp();
+    await expect(
+      buildRuntimeRelease({
+        outputRoot,
+        assemble: fakeAssemble(),
+        bundleSearchTools: fakeSearchTools,
+        runTest: () => ({
+          status: 0,
+          stdout: `${PISHIP_VERSION}\n`,
+          stderr: "",
+        }),
+        scanner: () => ({ auditReportVersion: 2, vulnerabilities: {} }),
+        signatureAuditor: () => ({
+          status: 1,
+          stdout: '{"error":{"code":"E500","summary":"no answer"}}',
+          stderr: "",
+        }),
+      }),
+    ).rejects.toMatchObject({
+      code: "UPDATE_FAILED",
+      message: expect.stringContaining("Release gate signature"),
+    });
+    expect(
+      readdirSync(outputRoot, { recursive: true }).filter((file) =>
+        /\.tar|runtime\.json|checksums/.test(String(file)),
+      ),
+    ).toEqual([]);
   });
 
   it("binds the PiShip and Pi versions to the payload", async () => {

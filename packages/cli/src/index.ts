@@ -13,6 +13,7 @@ import {
   buildRelease,
   isPack,
   buildRuntimeRelease,
+  signatureWarning,
   releaseKind,
   checkEnforceability,
   checkDataContract,
@@ -2008,8 +2009,10 @@ async function runLifecycle(
       progress: progressReporter(output.stderr),
     });
     output.stdout(
-      `Built qualified release ${built.name} (built for channel ${built.metadata.channel})\n  archive  ${built.archive}\n  sha256   ${built.sha256}\n  tests    ${built.metadata.tests.map((test) => test.name).join(", ")}\n  SBOM     ${built.metadata.sbom.packages} packages\n  qualified: dependency audit, registry signatures, SBOM, notices, and the release tests passed\nThe release is not signed yet: users get it through a signed channel or verified provenance.\nNext: ${pishipCommand()} verify-release ${shellArg(built.archive)} (ideally on another machine), then ${pishipCommand()} sign-channel <channel-dir> ${shellArg(built.archive)} --channel ${built.metadata.channel} --key <private-key-file> --key-id <id>`,
+      `Built qualified release ${built.name} (built for channel ${built.metadata.channel})\n  archive  ${built.archive}\n  sha256   ${built.sha256}\n  tests    ${built.metadata.tests.map((test) => test.name).join(", ")}\n  SBOM     ${built.metadata.sbom.packages} packages\n  qualified: dependency audit, ${signatureWarning(built.metadata.signatures) ? "" : "registry signatures, "}SBOM, notices, and the release tests passed\nThe release is not signed yet: users get it through a signed channel or verified provenance.\nNext: ${pishipCommand()} verify-release ${shellArg(built.archive)} (ideally on another machine), then ${pishipCommand()} sign-channel <channel-dir> ${shellArg(built.archive)} --channel ${built.metadata.channel} --key <private-key-file> --key-id <id>`,
     );
+    const unverified = signatureWarning(built.metadata.signatures);
+    if (unverified) output.stderr(`Warning: ${unverified}`);
     // Where the runtime came from is no part of the release, so it goes to
     // stderr and to the build-info file beside the archive.
     output.stderr(runtimeCacheLine(built.runtimeCache));
@@ -2024,8 +2027,10 @@ async function runLifecycle(
       progress: progressReporter(output.stderr),
     });
     output.stdout(
-      `Built qualified runtime release ${built.name}\n  archive  ${built.archive}\n  sha256   ${built.sha256}\n  tests    ${built.metadata.tests.map((test) => test.name).join(", ")}\n  SBOM     ${built.metadata.sbom.packages} packages\n  qualified: dependency audit, registry signatures, SBOM, notices, and the runtime test passed\nThe runtime release is not signed: publish it with verified provenance.\nNext: ${pishipCommand()} verify-release ${shellArg(built.archive)}, then ${pishipCommand()} pack <piship.yaml> --runtime ${shellArg(built.archive)} (one --runtime per target)`,
+      `Built qualified runtime release ${built.name}\n  archive  ${built.archive}\n  sha256   ${built.sha256}\n  tests    ${built.metadata.tests.map((test) => test.name).join(", ")}\n  SBOM     ${built.metadata.sbom.packages} packages\n  qualified: dependency audit, ${signatureWarning(built.metadata.signatures) ? "" : "registry signatures, "}SBOM, notices, and the runtime test passed\nThe runtime release is not signed: publish it with verified provenance.\nNext: ${pishipCommand()} verify-release ${shellArg(built.archive)}, then ${pishipCommand()} pack <piship.yaml> --runtime ${shellArg(built.archive)} (one --runtime per target)`,
     );
+    const unverified = signatureWarning(built.metadata.signatures);
+    if (unverified) output.stderr(`Warning: ${unverified}`);
     output.stderr(runtimeCacheLine(built.runtimeCache));
   } else if (command === "verify-release" && (await isPack(first))) {
     const { metadata, sha256 } = await verifyPack(first, options["--sha256"]);

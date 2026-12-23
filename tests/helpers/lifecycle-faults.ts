@@ -245,15 +245,12 @@ export function fakeRun(
   return { status: 2, stdout: "", stderr: `unexpected ${args.join(" ")}` };
 }
 
-// What \`npm audit signatures\` answers for the fake payload, whose one
-// package the npm lock does not list. The default auditor spawns npm for
+// A clean \`npm audit signatures\` report for the fake payload. The default auditor spawns npm for
 // every release, which costs a process start (seconds on Windows) and shows
 // nothing these tests check; release.test.ts covers the signature policy.
 const signatureAuditor = () => ({
-  status: 1,
-  stdout: JSON.stringify({
-    error: { summary: "found no installed dependencies to audit", detail: "" },
-  }),
+  status: 0,
+  stdout: '{"invalid":[],"missing":[]}',
   stderr: "",
 });
 

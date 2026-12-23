@@ -1,12 +1,19 @@
 // Release dependency scans: the npm audit vulnerability policy and the
 // registry signature check.
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
-import { redact } from "@piship/contracts";
+import { PiShipError, redact } from "@piship/contracts";
 import type { ReleaseManifest } from "@piship/schema";
 import {
   VULNERABILITY_REPORT_SCHEMA,
   type CommandResult,
+  type SignatureAuditResult,
   type SignatureReport,
   type VulnerabilityFinding,
   type VulnerabilityReport,
@@ -136,6 +143,15 @@ export async function npmAuditScanner(
   return parsed;
 }
 
+/**
+ * npm's whole answer for registries that offer no signing keys and no
+ * signatures. It has no error code, and npm prints it only after reading
+ * every package without an error, and it is accepted only when no
+ * package comes from the official registry.
+ */
+const NO_SIGNING_REGISTRY =
+  "found no dependencies to audit that were installed from a supported registry";
+
 const SIGNATURE_TOOL = "npm audit signatures --omit=dev";
 
 /** The scans wait on the registry for minutes and print nothing meanwhile. */
@@ -192,26 +208,122 @@ export async function withWorkspaceManifests<T>(
 
 /**
  * `npm audit signatures` over the installed payload. It reads the payload's
- * `node_modules` and needs the registry and the Sigstore trust root.
+ * `node_modules` and needs the registry and the Sigstore trust root. When npm
+ * answers `NO_SIGNING_REGISTRY`, the registries it uses are read too.
  */
 export function npmSignatureAuditor(
   payloadDirectory: string,
-): Promise<CommandResult> {
-  const args = ["audit", "signatures", "--omit=dev", "--json"];
-  const options = {
-    cwd: payloadDirectory,
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: 300_000,
-  };
-  return withWorkspaceManifests(payloadDirectory, () =>
-    process.platform === "win32"
-      ? runCommand(
-          "cmd.exe",
-          ["/d", "/s", "/c", `npm ${args.join(" ")}`],
-          options,
-        )
-      : runCommand("npm", args, options),
-  );
+): Promise<SignatureAuditResult> {
+  return withWorkspaceManifests(payloadDirectory, async () => {
+    const result = await runNpm(
+      "audit signatures --omit=dev --json",
+      payloadDirectory,
+    );
+    if (!result.stdout.includes(NO_SIGNING_REGISTRY)) return result;
+    const registries = await npmRegistrySettings(payloadDirectory);
+    return registries ? { ...result, registries } : result;
+  });
+}
+
+function runNpm(command: string, cwd: string): Promise<CommandResult> {
+  const options = { cwd, maxBuffer: 64 * 1024 * 1024, timeout: 300_000 };
+  return process.platform === "win32"
+    ? runCommand("cmd.exe", ["/d", "/s", "/c", `npm ${command}`], options)
+    : runCommand("npm", command.split(" "), options);
+}
+
+/**
+ * The settings that decide which registry npm asks for a package, as npm
+ * resolves them in `directory`. Registry URLs are cut to their origin, so no
+ * credential leaves this function. `undefined` when npm cannot say.
+ */
+export async function npmRegistrySettings(
+  directory: string,
+): Promise<Readonly<Record<string, string>> | undefined> {
+  const listing = await runNpm("config list --long", directory);
+  if (listing.status !== 0) return undefined;
+  const settings: Record<string, string> = {};
+  for (const line of listing.stdout.split(/\r?\n/)) {
+    // What follows is for `npm publish` only.
+    if (line.startsWith('; "publishConfig"')) break;
+    const [, key, quoted] =
+      /^(@[^\s=]+:registry|registry|scope|replace-registry-host) = (".*")$/.exec(
+        line,
+      ) ?? [];
+    if (!key || !quoted) continue;
+    const value = JSON.parse(quoted) as string;
+    settings[key] =
+      key.endsWith("registry") && value
+        ? URL.canParse(value)
+          ? new URL(value).origin
+          : "unreadable"
+        : value;
+  }
+  return settings.registry ? settings : undefined;
+}
+
+const OFFICIAL_REGISTRY = "registry.npmjs.org";
+
+const isOfficial = (url: string) =>
+  new URL(url).hostname.replace(/\.$/, "") === OFFICIAL_REGISTRY;
+
+/**
+ * Why the no-keys answer cannot be accepted, or `undefined` when it can.
+ * Each package is asked of the registry for its scope, else the one for npm's
+ * `scope` setting, else the default. A locked official URL counts too when
+ * `replace-registry-host` keeps npm from rewriting it.
+ */
+function noKeysObjection(
+  settings: Readonly<Record<string, string>> | undefined,
+  payloadDirectory: string,
+): { readonly reason: string; readonly official: boolean } | undefined {
+  const unknown = (what: string) => ({
+    reason: `${what} could not be read`,
+    official: false,
+  });
+  if (!settings) return unknown("the registry configuration");
+  let packages: Record<
+    string,
+    { name?: string; resolved?: string; dev?: boolean; link?: boolean }
+  >;
+  try {
+    packages = Object.assign(
+      {},
+      JSON.parse(
+        readFileSync(join(payloadDirectory, "package-lock.json"), "utf8"),
+      ).packages,
+    );
+  } catch {
+    return unknown("the payload's package lock");
+  }
+  const registryOf = (scope: string | undefined) =>
+    scope ? settings[`${scope.replace(/^@?/, "@")}:registry`] : undefined;
+  const replace = settings["replace-registry-host"] || "npmjs";
+  const rewritten = ["npmjs", "always", OFFICIAL_REGISTRY].includes(replace);
+  try {
+    for (const [path, entry] of Object.entries(packages)) {
+      const at = path.lastIndexOf("node_modules/");
+      if (at === -1 || entry.dev || entry.link) continue;
+      const name = entry.name ?? path.slice(at + "node_modules/".length);
+      const registry =
+        registryOf(name.startsWith("@") ? name.split("/")[0] : undefined) ||
+        registryOf(settings.scope) ||
+        settings.registry;
+      if (
+        isOfficial(String(registry)) ||
+        (!rewritten &&
+          entry.resolved?.startsWith("http") &&
+          isOfficial(entry.resolved))
+      )
+        return {
+          reason: `${name} comes from ${OFFICIAL_REGISTRY}, which provides signatures`,
+          official: true,
+        };
+    }
+    return undefined;
+  } catch {
+    return unknown("the registry configuration");
+  }
 }
 
 interface SignatureEntry {
@@ -255,15 +367,37 @@ const UNTRUSTED_CODES: ReadonlySet<unknown> = new Set([
 const UNTRUSTED_ACTION =
   "Do not release this payload; investigate the package and the registry it came from. A registry mirror that serves npm's signatures must also serve their keys at `/-/npm/v1/keys`";
 
+const NOT_FINISHED =
+  "The release was not built: the signature check did not finish, so the signatures are not verified.";
+
+const unreadable = (
+  detail: string,
+  retryable = true,
+  next = "Check that the build can reach the registry it uses (`npm config get registry`) and the Sigstore trust root at tuf-repo-cdn.sigstore.dev, through any proxy, and that npm's credentials for the registry are valid. Then run the release again",
+) =>
+  new PiShipError(
+    "UPDATE_FAILED",
+    `Release gate signature: signature data could not be read ${detail}`,
+    {
+      component: "release",
+      sanitizedDetail: { gate: "signature" },
+      userAction: `${NOT_FINISHED} ${next}`,
+      retryable,
+    },
+  );
+
 /**
  * Apply the release signature policy to `npm audit signatures --json`
  * output. An invalid registry signature or attestation, or an error in
- * `UNTRUSTED_CODES`, fails the build. A missing signature is recorded. When
- * npm reports that the check itself could not run, the release records
- * `unavailable` with npm's error code, reason and exit status. Output that is
- * neither a report nor an npm error fails closed.
+ * `UNTRUSTED_CODES`, fails with `INTEGRITY_FAILED`. A missing signature is
+ * recorded. Any other error, or output that is no report, means the check did
+ * not finish and fails with `UPDATE_FAILED`. The one exception is npm's own
+ * `NO_SIGNING_REGISTRY` answer, which is recorded as `unavailable`.
  */
-export function evaluateSignatures(result: CommandResult): SignatureReport {
+export function evaluateSignatures(
+  result: SignatureAuditResult,
+  payloadDirectory: string,
+): SignatureReport {
   let parsed: unknown;
   try {
     parsed = JSON.parse(result.stdout);
@@ -309,25 +443,39 @@ export function evaluateSignatures(result: CommandResult): SignatureReport {
       `untrusted registry signature or content (${String(code)}): ${excerpt(summary ?? result.stderr)}`,
       UNTRUSTED_ACTION,
     );
-  if (summary) {
-    const words = withoutCredentials(summary)
-      .trim()
-      .replace(/\s+/g, " ")
-      .slice(0, 300);
+  if (
+    result.status === 1 &&
+    Object.keys(parsed ?? {}).join() === "error" &&
+    code === undefined &&
+    summary === NO_SIGNING_REGISTRY
+  ) {
+    const objection = noKeysObjection(result.registries, payloadDirectory);
+    if (objection)
+      throw unreadable(
+        `(${exit}): npm found no signing keys, but ${objection.reason}`,
+        false,
+        objection.official
+          ? "Running it again will not help: check which registry npm uses for each scope (`npm config list`), and any proxy or mirror in front of it"
+          : "Check `npm config list` and the payload's package lock where the release runs, then run the release again",
+      );
     return {
       tool: SIGNATURE_TOOL,
       verdict: "unavailable",
       missing: [],
-      reason: `${typeof code === "string" ? `${excerpt(code)}: ` : ""}${words} (${exit})`,
+      reason: `${NO_SIGNING_REGISTRY} (${exit})`,
     };
   }
-  throw gate(
-    "UPDATE_FAILED",
-    "signature",
-    `the registry signature check returned no report (${exit}): ${excerpt(result.stderr || result.stdout)}`,
-    "Restore npm and registry access for the build; releases are not produced from an unreadable signature check",
+  const named = typeof code === "string" ? `${code}, ` : "";
+  throw unreadable(
+    `(${excerpt(named + exit)}): ${excerpt(summary ?? (result.stderr || result.stdout))}`,
   );
 }
+
+/** What a release owner must be told about a signature report, if anything. */
+export const signatureWarning = (report: SignatureReport | undefined) =>
+  report?.verdict === "unavailable"
+    ? "The registry provides no signatures, so package signatures were NOT verified"
+    : undefined;
 
 /** Apply the release vulnerability policy to npm-audit-v2-shaped JSON. */
 export function evaluateVulnerabilities(

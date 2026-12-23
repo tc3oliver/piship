@@ -49,6 +49,7 @@ import {
   compareReleases,
   downloadArchive,
   evaluateSignatures,
+  signatureWarning,
   evaluateVulnerabilities,
   isUnqualifiedPayload,
   localBuildMarkerPath,
@@ -338,6 +339,46 @@ function advisory(severity: string, id = ADVISORY) {
     },
   };
 }
+
+const NO_KEYS =
+  "found no dependencies to audit that were installed from a supported registry";
+
+const MIRROR = "https://mirror.example/npm/";
+const OFFICIAL = "https://registry.npmjs.org/";
+const mirrorConfig = (extra: Record<string, string> = {}) => ({
+  registry: MIRROR,
+  ...extra,
+});
+
+/** A payload directory whose lock records official URLs, as PiShip's does. */
+function lockedPayload(...names: string[]) {
+  const directory = mkdtempSync(join(tmpdir(), "piship-signatures-"));
+  roots.push(directory);
+  writeFileSync(
+    join(directory, "package-lock.json"),
+    JSON.stringify({
+      packages: Object.fromEntries(
+        names.map((name) => [
+          `node_modules/${name}`,
+          { version: "1.0.0", resolved: `${OFFICIAL}${name}/-/x.tgz` },
+        ]),
+      ),
+    }),
+  );
+  return directory;
+}
+const noKeys = (registries?: Record<string, string>, summary = NO_KEYS) => ({
+  status: 1,
+  stdout: JSON.stringify({ error: { summary, detail: "" } }),
+  stderr: "",
+  ...(registries ? { registries } : {}),
+});
+
+const failure = (code: string, text: string) => ({
+  status: 1,
+  stdout: JSON.stringify({ error: { code, summary: text, detail: "" } }),
+  stderr: "",
+});
 
 function build(path: string, options: Parameters<typeof buildRelease>[1] = {}) {
   return buildRelease(path, {
@@ -1558,23 +1599,24 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));`,
     );
   });
 
-  it("signature: a check npm reports it could not run is recorded as unavailable", async () => {
+  it("signature: a registry without signing keys is recorded as unavailable", async () => {
     const { path } = project();
     const built = await build(path, {
       signatureAuditor: () => ({
         status: 1,
-        stdout: JSON.stringify({
-          error: { summary: "Failed to download", detail: "" },
-        }),
-        stderr: "npm error Failed to download\n",
+        stdout: JSON.stringify({ error: { summary: NO_KEYS, detail: "" } }),
+        stderr: "",
+        registries: mirrorConfig(),
       }),
     });
     expect(built.metadata.signatures).toEqual({
       tool: "npm audit signatures --omit=dev",
       verdict: "unavailable",
       missing: [],
-      reason: "Failed to download (npm exit 1)",
+      reason: `${NO_KEYS} (npm exit 1)`,
     });
+    const verified = await verifyRelease(built.archive);
+    verified.cleanup();
   });
 
   it.each([
@@ -1602,7 +1644,7 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));`,
     );
     expect(error.code).toBe("UPDATE_FAILED");
     expect(error.message).toMatch(
-      /^Release gate signature: the registry signature check returned no report/,
+      /^Release gate signature: signature data could not be read/,
     );
     expect(readdirSync(join(dir, "dist", "releases"))).toEqual([]);
   });
@@ -1801,6 +1843,7 @@ describe("evaluateSignatures", () => {
             { name: "a", version: "2.0.0" },
           ],
         ),
+        lockedPayload(),
       ),
     ).toEqual({
       tool: "npm audit signatures --omit=dev",
@@ -1809,23 +1852,116 @@ describe("evaluateSignatures", () => {
     });
   });
 
-  it("never records content beyond package names, versions, and npm's summary", () => {
-    const report = evaluateSignatures({
-      status: 1,
-      stdout: JSON.stringify({
-        error: {
-          summary: "  found no dependencies\n  to audit  ",
-          detail: "secret-ish detail",
-        },
-      }),
-      stderr: "",
-    });
+  it("records the no-keys answer of a mirror, and nothing of npm's detail", () => {
+    const report = evaluateSignatures(
+      {
+        ...noKeys(mirrorConfig()),
+        stdout: JSON.stringify({
+          error: { summary: NO_KEYS, detail: "secret-ish detail" },
+        }),
+      },
+      lockedPayload("alpha", "@scope/beta"),
+    );
     expect(report).toEqual({
       tool: "npm audit signatures --omit=dev",
       verdict: "unavailable",
       missing: [],
-      reason: "found no dependencies to audit (npm exit 1)",
+      reason: `${NO_KEYS} (npm exit 1)`,
     });
+    expect(signatureWarning(report)).toMatch(/NOT verified/);
+    expect(signatureWarning({ ...report, verdict: "passed" })).toBeUndefined();
+  });
+
+  it.each([
+    ["other wording", noKeys(mirrorConfig(), `${NO_KEYS}.`)],
+    ["surrounding text", noKeys(mirrorConfig(), `${NO_KEYS}\nand more`)],
+    ["the official registry", noKeys({ registry: OFFICIAL })],
+    [
+      "the official registry for one scope",
+      noKeys(mirrorConfig({ "@scope:registry": OFFICIAL })),
+    ],
+    [
+      "official packages beside a mirror's scope",
+      noKeys({ registry: OFFICIAL, "@scope:registry": MIRROR }),
+    ],
+    [
+      "locked official URLs npm does not rewrite",
+      noKeys(mirrorConfig({ "replace-registry-host": "never" })),
+    ],
+    ["no npm configuration", noKeys()],
+    ["an unreadable registry", noKeys({ registry: "unreadable" })],
+  ])("aborts the no-keys answer on %s", (_label, output) => {
+    expect(() =>
+      evaluateSignatures(output, lockedPayload("alpha", "@scope/beta")),
+    ).toThrow(/Release gate signature: signature data could not be read/);
+  });
+
+  it.each([
+    { ...noKeys(mirrorConfig()), status: null },
+    { ...noKeys(mirrorConfig()), status: 0 },
+    {
+      ...noKeys(mirrorConfig()),
+      stdout: JSON.stringify({ error: { summary: NO_KEYS }, invalid: [] }),
+    },
+    {
+      ...noKeys(mirrorConfig()),
+      stdout: JSON.stringify({ error: { summary: NO_KEYS }, extra: 1 }),
+    },
+  ])("aborts on answer shape %#", (output) => {
+    expect(() => evaluateSignatures(output, lockedPayload("alpha"))).toThrow(
+      /signature data could not be read/,
+    );
+  });
+
+  it.each([
+    noKeys(mirrorConfig({ scope: "@own", "@own:registry": OFFICIAL })),
+    noKeys(mirrorConfig({ scope: "own", "@own:registry": OFFICIAL })),
+  ])("aborts on registry settings %#", (output) => {
+    expect(() => evaluateSignatures(output, lockedPayload("alpha"))).toThrow(
+      /comes from registry\.npmjs\.org/,
+    );
+  });
+
+  it("follows npm's choice of registry for each package", () => {
+    expect(
+      evaluateSignatures(
+        noKeys({
+          registry: OFFICIAL,
+          scope: "@own",
+          "@own:registry": MIRROR,
+        }),
+        lockedPayload("alpha"),
+      ).verdict,
+    ).toBe("unavailable");
+  });
+
+  it.each([
+    [true, failure("E500", "no answer")],
+    [true, { status: null, stdout: "", stderr: "timed out after 300 s" }],
+    [false, noKeys({ registry: OFFICIAL })],
+    [false, noKeys()],
+  ])("says whether running again can help: %s %#", (retryable, output) => {
+    const error = caught(() =>
+      evaluateSignatures(output, lockedPayload("alpha")),
+    ) as Error & { retryable?: boolean; userAction?: string };
+    expect(error.retryable).toBe(retryable);
+    expect(error.userAction).toContain("the signature check did not finish");
+  });
+
+  it("says the registry configuration could not be read", () => {
+    const error = caught(() =>
+      evaluateSignatures(noKeys(), lockedPayload("alpha")),
+    );
+    expect(error.message).toContain(
+      "the registry configuration could not be read",
+    );
+    expect(error.userAction).not.toContain("can reach");
+  });
+
+  it("aborts the no-keys answer when the payload lock cannot be read", () => {
+    expect(() =>
+      evaluateSignatures(noKeys(mirrorConfig()), `${lockedPayload()}/absent`),
+    ).toThrow(/package lock could not be read/);
   });
 
   it("fails on invalid entries even when npm exits 0", () => {
@@ -1836,36 +1972,13 @@ describe("evaluateSignatures", () => {
           [],
           0,
         ),
+        lockedPayload(),
       ),
     ).toThrow(/Release gate signature: invalid registry signatures/);
   });
 });
 
 describe("the registry signature check on an npm error", () => {
-  const summary =
-    "invalid json response body at https://registry.npmjs.org/-/npm/v1/attestations/@scope%2fa@1.0.0 reason: Unexpected token 'O', \"OK \" is not valid JSON";
-  const failure = (code: string, text: string) => ({
-    status: 1,
-    stdout: JSON.stringify({ error: { code, summary: text, detail: "" } }),
-    stderr: "",
-  });
-
-  it("runs once for an unreadable attestations response and records it", async () => {
-    const { path } = project();
-    let attempts = 0;
-    const built = await build(path, {
-      signatureAuditor: () => {
-        attempts++;
-        return failure("FETCH_ERROR", summary);
-      },
-    });
-    expect(attempts).toBe(1);
-    expect(built.metadata.signatures).toMatchObject({
-      verdict: "unavailable",
-      reason: `FETCH_ERROR: ${summary} (npm exit 1)`,
-    });
-  });
-
   it("fails at once on an invalid signature", async () => {
     const { path } = project();
     let attempts = 0;
@@ -1901,35 +2014,83 @@ describe("the registry signature check on an npm error", () => {
     expect(error.message).toContain(`(${code}): a@1.0.0 was refused`);
   });
 
+  const url = "https://registry.example/@scope%2fa";
   it.each([
-    "FETCH_ERROR",
-    "E401",
-    "E404",
-    "E500",
-    "ECONNREFUSED",
-    "ETIMEDOUT",
-    "TUF_REFRESH_METADATA_ERROR",
-    "ESOMETHINGNEW",
-    "EMISSINGSIGNATUREKEY_OTHER",
-  ])("records %s as unavailable", (code) => {
-    expect(evaluateSignatures(failure(code, "no answer"))).toEqual({
-      tool: "npm audit signatures --omit=dev",
-      verdict: "unavailable",
-      missing: [],
-      reason: `${code}: no answer (npm exit 1)`,
-    });
+    ["FETCH_ERROR", failure("FETCH_ERROR", `invalid body at ${url}`)],
+    ["E401", failure("E401", `Unauthorized - GET ${url}`)],
+    ["E404", failure("E404", `Not Found - GET ${url}`)],
+    ["E500", failure("E500", `Internal Server Error - GET ${url}`)],
+    ["ECONNREFUSED", failure("ECONNREFUSED", `request to ${url} failed`)],
+    ["ETIMEDOUT", failure("ETIMEDOUT", `request to ${url} failed`)],
+    ["TUF_REFRESH_METADATA_ERROR", failure("TUF_REFRESH_METADATA_ERROR", url)],
+    ["an unknown code", failure("ESOMETHINGNEW", url)],
+    ["a near-miss code", failure("EMISSINGSIGNATUREKEY_OTHER", url)],
+    ["a code on the no-keys text", failure("E500", NO_KEYS)],
+    [
+      "no code",
+      {
+        status: 1,
+        stdout: JSON.stringify({ error: { summary: `failed at ${url}` } }),
+        stderr: "",
+      },
+    ],
+    [
+      "a timeout",
+      { status: null, stdout: "", stderr: "timed out after 300 s" },
+    ],
+  ])(
+    "aborts the release on %s and leaves no output",
+    async (_label, output) => {
+      const { dir, path } = project();
+      let attempts = 0;
+      const error = await rejection(
+        build(path, {
+          signatureAuditor: () => {
+            attempts++;
+            return output;
+          },
+        }),
+      );
+      expect(attempts).toBe(1);
+      expect(error.code).toBe("UPDATE_FAILED");
+      expect(error.message).toContain("signature data could not be read");
+      expect(error.userAction).toContain("run the release again");
+      expect(readdirSync(join(dir, "dist", "releases"))).toEqual([]);
+    },
+  );
+
+  it("aborts the release on a not-found answer and leaves no output", async () => {
+    const { dir, path } = project();
+    const error = await rejection(
+      build(path, {
+        signatureAuditor: () => failure("E404", `Not Found - GET ${url}`),
+      }),
+    );
+    expect(error.message).toContain(
+      `(E404, npm exit 1): Not Found - GET ${url}`,
+    );
+    expect(readdirSync(join(dir, "dist", "releases"))).toEqual([]);
   });
 
-  it("redacts before it truncates, so a token across the cut leaves no part", () => {
-    const token = `npm_${"a1b2c3d4e5f6".repeat(3)}`;
-    const reason =
-      evaluateSignatures(failure("E401", `${"x ".repeat(140)}${token}`))
-        .reason ?? "";
-    expect(reason).toContain("[REDACTED]");
-    expect(reason).not.toContain("npm_");
-  });
+  it.each([
+    ["the first cut", 70, 300],
+    ["the second cut", 300, 110],
+  ])(
+    "redacts before it truncates, so a token across %s leaves no part",
+    (_label, before, after) => {
+      const token = `npm_${"a1b2c3d4e5f6".repeat(3)}`;
+      const text = `${"x ".repeat(before)}${token}${" y".repeat(after)}`;
+      const { message } = caught(() =>
+        evaluateSignatures(failure("E401", text), lockedPayload()),
+      );
+      expect(message).toContain(" ... ");
+      expect(message).not.toContain("npm_");
+      expect(message).not.toContain("a1b2c3");
+      expect(message).not.toContain("d4e5f6");
+    },
+  );
 
-  it("keeps no credential in a reason or a gate message, and bounds it", () => {
+  it("keeps no credential in a gate message, and bounds it", () => {
     const secrets = [
       "hunter2pass",
       "tokenOnlyUser",
@@ -1947,20 +2108,17 @@ describe("the registry signature check on an npm error", () => {
       `authorization: Bearer ${secrets[5]}`,
       "x".repeat(1000),
     ].join("\n");
-    const reason = evaluateSignatures(failure("E401", text)).reason ?? "";
-    let message = "";
-    try {
-      evaluateSignatures({ status: 1, stdout: "not json", stderr: text });
-    } catch (error) {
-      message = (error as Error).message;
+    for (const output of [
+      failure("E401", text),
+      { status: 1, stdout: "not json", stderr: text },
+    ]) {
+      const message = caught(() =>
+        evaluateSignatures(output, lockedPayload()),
+      ).message;
+      expect(message).toContain("registry.example/foo");
+      expect(message.length).toBeLessThan(600);
+      for (const secret of secrets) expect(message).not.toContain(secret);
     }
-    expect(message).toContain("returned no report (npm exit 1)");
-    for (const secret of secrets) {
-      expect(reason).not.toContain(secret);
-      expect(message).not.toContain(secret);
-    }
-    expect(reason).toContain("registry.example/foo");
-    expect(reason.length).toBeLessThan(340);
   });
 });
 
