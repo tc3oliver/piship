@@ -15,7 +15,6 @@
 // at run time, no CommonJS or non-JavaScript module an extension imports
 // directly, and no other file left behind that imports a bundled module. Any
 // closure that fails a test keeps its vendored files and says which test.
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -27,6 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { spawnSyncFileInput } from "../spawn-input.js";
 import {
   type BuildOutcome,
   type EsbuildApi,
@@ -943,11 +943,11 @@ for (const [path, text] of JSON.parse(require("node:fs").readFileSync(0, "utf8")
   catch (error) { bad.push([path, String(error && error.message).split("\\n")[0]]); }
 }
 process.stdout.write(JSON.stringify(bad));`;
-  const run = spawnSync(
+  const run = spawnSyncFileInput(
     process.execPath,
     ["--experimental-vm-modules", "--no-warnings", "-e", script],
+    JSON.stringify(outputs.map((item) => [item.path, item.text])),
     {
-      input: JSON.stringify(outputs.map((item) => [item.path, item.text])),
       encoding: "utf8",
       maxBuffer: 1 << 30,
     },
