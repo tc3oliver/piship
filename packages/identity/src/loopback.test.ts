@@ -102,6 +102,23 @@ describe("loopback receiver: stray requests", () => {
     }
   });
 
+  it("does not print an unregistered error from a refused callback", async () => {
+    const receiver = await startLoopbackReceiver("http://127.0.0.1/callback", {
+      state: "expected-state",
+      timeoutMs: 300,
+    });
+    try {
+      await fetch(
+        new URL("/callback?error=not_a_real_code", receiver.redirectUri),
+      );
+      const error = await receiver.callback.catch((caught: unknown) => caught);
+      expect((error as Error).message).toContain("an unrecognized error code");
+      expect((error as Error).message).not.toContain("not_a_real_code");
+    } finally {
+      await receiver.close();
+    }
+  });
+
   it("keeps cancellation plain when nothing was refused", async () => {
     const controller = new AbortController();
     const receiver = await startLoopbackReceiver("http://127.0.0.1/callback", {

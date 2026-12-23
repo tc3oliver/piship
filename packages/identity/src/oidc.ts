@@ -11,7 +11,7 @@ import {
 } from "@piship/contracts";
 import * as client from "openid-client";
 import { retainClaims } from "./claims.js";
-import { startLoopbackReceiver } from "./loopback.js";
+import { errorName, startLoopbackReceiver } from "./loopback.js";
 
 export interface OidcIdentityOptions {
   readonly issuer: string;
@@ -44,29 +44,40 @@ export interface OidcIdentityOptions {
 
 const REFRESH_FAILED = "Identity refresh failed";
 
-// The only codes a challenged response's body may change the mapping with.
+// The only statuses and codes a challenged response's body may change the
+// mapping with.
+const BODY_STATUSES = [400, 401, 403, 408];
 const BODY_CODES = ["invalid_grant", "server_error", "temporarily_unavailable"];
 
 /**
  * openid-client throws on a WWW-Authenticate header before it reads the body,
- * where a 400 names a refused grant or an outage. An unreadable or unlisted
- * body leaves the error as it was.
+ * and reports a 4xx body that could not be read as a non-conforming response,
+ * hiding a deadline. Read that body here, by the same content-type rule. An
+ * unreadable or unlisted one leaves the error as it was.
  */
-async function readChallengedBody(error: unknown): Promise<unknown> {
+async function readErrorBody(error: unknown): Promise<unknown> {
+  const challenged = error instanceof client.WWWAuthenticateChallengeError;
+  const { code, cause } = error as { code?: string; cause?: unknown };
+  if (!challenged && code !== "OAUTH_RESPONSE_IS_NOT_CONFORM") return error;
+  const response = (challenged ? error.response : cause) as Response;
+  const type = response.headers.get("content-type")?.split(";")[0];
   if (
-    !(error instanceof client.WWWAuthenticateChallengeError) ||
-    error.status !== 400
+    response.status < 400 ||
+    response.status >= 500 ||
+    response.status === 429 ||
+    type?.trim().toLowerCase() !== "application/json"
   )
     return error;
   try {
-    const body = (await error.response.json()) as { error?: unknown } | null;
-    const code = BODY_CODES.find((known) => known === body?.error);
-    if (code)
+    const body = (await response.json()) as { error?: unknown } | null;
+    const known = BODY_CODES.find((value) => value === body?.error);
+    if (challenged && known && BODY_STATUSES.includes(response.status))
       return new client.ResponseBodyError(error.message, {
-        cause: { error: code },
-        response: error.response,
+        cause: { error: known },
+        response,
       });
-  } catch {
+  } catch (failure) {
+    if ((failure as Error)?.name === "TimeoutError") return failure;
     // Missing, not JSON, or already consumed.
   }
   return error;
@@ -77,7 +88,7 @@ async function mapError(
   action: string,
   login = "login",
 ): Promise<PiShipError> {
-  const error = await readChallengedBody(thrown);
+  const error = await readErrorBody(thrown);
   for (
     let current: unknown = error;
     current;
@@ -178,7 +189,7 @@ async function mapError(
     ].includes(error.error);
     return new PiShipError(
       "IDENTITY_INVALID",
-      `${action}: the identity provider ${denied ? "denied" : "rejected"} the request (${error.error})`,
+      `${action}: the identity provider ${denied ? "denied" : "rejected"} the request (${errorName(error.error)})`,
       {
         component: "identity",
         userAction: registration
@@ -191,7 +202,7 @@ async function mapError(
     if (error.error !== "invalid_grant")
       return new PiShipError(
         "IDENTITY_INVALID",
-        `${action}: token endpoint returned ${error.error}`,
+        `${action}: token endpoint returned ${errorName(error.error)}`,
         { component: "identity", userAction: "Contact your administrator" },
       );
     // A refused refresh is an expired sign-in; a refused sign-in code is not

@@ -1,4 +1,5 @@
 import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import { createServer } from "node:http";
 import { inspect } from "node:util";
 import {
   createManagedFetch,
@@ -346,7 +347,11 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
     );
 
     /** The fixture's token endpoint errors, sent with a WWW-Authenticate header. */
-    const challenged = (challenge: string, consume = false) => {
+    const challenged = (
+      challenge: string,
+      consume = false,
+      contentType?: string,
+    ) => {
       const managed = createManagedFetch(DEFAULT_NETWORK_POLICY);
       const fetch: ManagedFetch = async (url, init) => {
         const response = await managed(url, init);
@@ -354,6 +359,7 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
           return response;
         const headers = new Headers(response.headers);
         headers.set("www-authenticate", challenge);
+        if (contentType) headers.set("content-type", contentType);
         const copy = new Response(await response.text(), {
           status: response.status,
           headers,
@@ -370,6 +376,7 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
     describe.each([
       ["well-formed", WELL_FORMED],
       ["malformed", MALFORMED],
+      ["unparseable", "???"],
     ])("with a %s WWW-Authenticate header", (_, challenge) => {
       it.each([
         [{ status: 503, retryAfter: 7 }, "GATEWAY_UNREACHABLE", true, 7_000],
@@ -403,7 +410,10 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
     it.each([
       [{ status: 401, body: { error: "invalid_client" } }, false],
       [{ status: 400, body: { error: "invalid_client" } }, false],
-      [{ status: 401, body: { error: "invalid_grant" } }, false],
+      [{ status: 401, body: { error: PAGE_SENTINEL } }, false],
+      [{ status: 403, body: { error: "invalid_client" } }, false],
+      [{ status: 408, body: `<html>${PAGE_SENTINEL}</html>` }, false],
+      [{ status: 401, body: { error: "invalid_grant" } }, true],
       [{ status: 400, body: { error: PAGE_SENTINEL } }, false],
       [{ status: 400, body: `<html>${PAGE_SENTINEL}</html>` }, false],
       [{ status: 400, body: "" }, false],
@@ -459,6 +469,179 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
         );
       },
     );
+
+    it.each(
+      [401, 403, 408].flatMap((status) =>
+        (
+          [
+            ["invalid_grant", "IDENTITY_EXPIRED", false],
+            ["server_error", "GATEWAY_UNREACHABLE", true],
+            ["temporarily_unavailable", "GATEWAY_UNREACHABLE", true],
+          ] as const
+        ).flatMap(([error, code, retryable]) =>
+          (["refresh", "login"] as const).map(
+            (step) => [step, status, error, code, retryable] as const,
+          ),
+        ),
+      ),
+    )(
+      "%s: a challenged %i %s maps as it does without the header",
+      async (step, status, error, code, retryable) => {
+        const fault = { status, body: { error } };
+        const plain = await outcome(provider(), step, fault);
+        expect(plain).toEqual({ code, retryable });
+        expect(await outcome(challenged(WELL_FORMED), step, fault)).toEqual(
+          plain,
+        );
+      },
+    );
+
+    it.each(["text/html", "application/problem+json"])(
+      "refresh: a %s refusal is read neither with nor without the header",
+      async (type) => {
+        for (const identity of [
+          challenged(WELL_FORMED, false, type),
+          challenged("???", false, type),
+        ]) {
+          const session = await identity.login({ openUrl: approve });
+          services.knobs.tokenFaults.push({
+            status: 400,
+            body: { error: "invalid_grant" },
+          });
+          await expect(identity.refresh(session)).rejects.toMatchObject({
+            code: "IDENTITY_INVALID",
+            retryable: false,
+          });
+        }
+      },
+    );
+
+    it.each(
+      [400, 401].flatMap((status) =>
+        [false, true].map((header) => [status, header] as const),
+      ),
+    )(
+      "a %i body that stalls (challenged: %s) is retryable once the timeout passes",
+      async (status, header) => {
+        const server = createServer((_request, response) => {
+          response.writeHead(status, {
+            "content-type": "application/json",
+            ...(header ? { "www-authenticate": WELL_FORMED } : {}),
+          });
+          response.write("{");
+        });
+        await new Promise<void>((resolve) =>
+          server.listen(0, "127.0.0.1", resolve),
+        );
+        const { port } = server.address() as { port: number };
+        const managed = createManagedFetch(DEFAULT_NETWORK_POLICY);
+        let stall = false;
+        const identity = provider({
+          timeoutSeconds: 1,
+          fetch: ((url, init) =>
+            managed(
+              stall && url.toString().endsWith("/idp/token")
+                ? `http://127.0.0.1:${port}/`
+                : url,
+              init,
+            )) satisfies ManagedFetch,
+        });
+        try {
+          const session = await identity.login({ openUrl: approve });
+          stall = true;
+          for (const step of [
+            () => identity.refresh(session),
+            () => identity.login({ openUrl: approve }),
+          ]) {
+            const started = Date.now();
+            await expect(step()).rejects.toMatchObject({
+              code: "GATEWAY_UNREACHABLE",
+              retryable: true,
+              message: expect.stringContaining("did not respond in time"),
+            });
+            expect(Date.now() - started).toBeGreaterThan(900);
+          }
+        } finally {
+          server.closeAllConnections();
+          server.close();
+        }
+      },
+    );
+
+    it.each([
+      [429, "GATEWAY_RATE_LIMITED"],
+      [503, "GATEWAY_UNREACHABLE"],
+    ] as const)(
+      "a challenged %i is retryable at sign-in and at revocation",
+      async (status, code) => {
+        services.knobs.tokenFaults.push({ status });
+        await expect(
+          challenged(WELL_FORMED).login({ openUrl: approve }),
+        ).rejects.toMatchObject({ code, retryable: true });
+
+        const managed = createManagedFetch(DEFAULT_NETWORK_POLICY);
+        const identity = provider({
+          fetch: ((url, init) =>
+            url.toString().endsWith("/idp/revoke")
+              ? Promise.resolve(
+                  new Response(PAGE_SENTINEL, {
+                    status,
+                    headers: { "www-authenticate": WELL_FORMED },
+                  }),
+                )
+              : managed(url, init)) satisfies ManagedFetch,
+        });
+        const session = await identity.login({ openUrl: approve });
+        const error = await identity
+          .logout(session)
+          .catch((caught: unknown) => caught);
+        expect(error).toMatchObject({
+          retryable: true,
+          message: expect.stringContaining(`(HTTP ${status})`),
+        });
+        expectNoSecret(error, [session.refreshToken?.reveal() ?? "missing"]);
+      },
+    );
+
+    it.each([400, 401])(
+      "refresh: a %i with an unregistered error code does not print it",
+      async (status) => {
+        const identity = provider();
+        const session = await identity.login({ openUrl: approve });
+        services.knobs.tokenFaults.push({
+          status,
+          body: { error: PAGE_SENTINEL },
+        });
+        const error = await identity
+          .refresh(session)
+          .catch((caught: unknown) => caught);
+        expect(error).toMatchObject({
+          code: "IDENTITY_INVALID",
+          message:
+            "Identity refresh failed: token endpoint returned an unrecognized error code",
+        });
+        expectNoSecret(error, []);
+      },
+    );
+
+    it("sign-in: an unregistered authorization error code is not printed", async () => {
+      const error = await provider()
+        .login({
+          openUrl: (url) => {
+            const asked = new URL(url).searchParams;
+            const back = new URL(asked.get("redirect_uri") ?? "");
+            back.searchParams.set("state", asked.get("state") ?? "");
+            back.searchParams.set("error", PAGE_SENTINEL);
+            void globalThis.fetch(back);
+          },
+        })
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({
+        code: "IDENTITY_INVALID",
+        message: expect.stringContaining("(an unrecognized error code)"),
+      });
+      expectNoSecret(error, []);
+    });
 
     it("refresh: an invalid_grant names the branded login command, or plain login without one", async () => {
       for (const [command, action] of [
