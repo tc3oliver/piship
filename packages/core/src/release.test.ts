@@ -1884,6 +1884,51 @@ describe("the registry signature check on an npm error", () => {
     expect(error.code).toBe("INTEGRITY_FAILED");
   });
 
+  // Simulated npm output: a real run needs the Sigstore trust root.
+  it.each([
+    "EMISSINGSIGNATUREKEY",
+    "EEXPIREDSIGNATUREKEY",
+    "EATTESTATIONSUBJECT",
+    "EMANIFESTMISMATCH",
+  ])("aborts the release on %s", async (code) => {
+    const { path } = project();
+    const error = await rejection(
+      build(path, {
+        signatureAuditor: () => failure(code, "a@1.0.0 was refused"),
+      }),
+    );
+    expect(error.code).toBe("INTEGRITY_FAILED");
+    expect(error.message).toContain(`(${code}): a@1.0.0 was refused`);
+  });
+
+  it.each([
+    "FETCH_ERROR",
+    "E401",
+    "E404",
+    "E500",
+    "ECONNREFUSED",
+    "ETIMEDOUT",
+    "TUF_REFRESH_METADATA_ERROR",
+    "ESOMETHINGNEW",
+    "EMISSINGSIGNATUREKEY_OTHER",
+  ])("records %s as unavailable", (code) => {
+    expect(evaluateSignatures(failure(code, "no answer"))).toEqual({
+      tool: "npm audit signatures --omit=dev",
+      verdict: "unavailable",
+      missing: [],
+      reason: `${code}: no answer (npm exit 1)`,
+    });
+  });
+
+  it("redacts before it truncates, so a token across the cut leaves no part", () => {
+    const token = `npm_${"a1b2c3d4e5f6".repeat(3)}`;
+    const reason =
+      evaluateSignatures(failure("E401", `${"x ".repeat(140)}${token}`))
+        .reason ?? "";
+    expect(reason).toContain("[REDACTED]");
+    expect(reason).not.toContain("npm_");
+  });
+
   it("keeps no credential in a reason or a gate message, and bounds it", () => {
     const secrets = [
       "hunter2pass",

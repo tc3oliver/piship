@@ -96,3 +96,36 @@ describe("the excerpt of npm's output in a gate message", () => {
     expect(excerpt(" \n")).toBe("no output");
   });
 });
+
+describe("credentials in npm's words", () => {
+  it.each([
+    ['{"_auth": "FAKEjson"}', "FAKEjson"],
+    ['{\\"_authToken\\": \\"FAKE escaped\\"}', "escaped"],
+    ["npm_config__auth=FAKEenv", "FAKEenv"],
+    ['//r.example/:_password="FAKE one two" next', "one two"],
+    ["_auth='FAKE three four", "three four"],
+    ["git+ssh://FAKEssh@git.example/repo.git", "FAKEssh"],
+    ["socks5://FAKEsocks@proxy.example:1080", "FAKEsocks"],
+    ["proxy FAKEuser:FAKEp@ss@proxy.example:8080 refused", "FAKE"],
+    ["https_proxy=FAKEuser:FAKEpa=ss@10.0.0.1:3128", "FAKE"],
+  ])("redacts %s", (text, secret) => {
+    const line = excerpt(text);
+    expect(line).toContain("[REDACTED]");
+    expect(line).not.toContain(secret);
+  });
+
+  it("keeps the attestations URL and package specs readable", () => {
+    const text =
+      "https://registry.npmjs.org/-/npm/v1/attestations/@scope%2fa@1.0.0 alias@npm:@scope/b@2.0.0 a:b@1.0.0";
+    expect(excerpt(text)).toBe(text);
+  });
+
+  // A quadratic pattern takes more than a minute on these; a linear one,
+  // well under a second, so the timeout is far from both.
+  it("reads long adversarial output in linear time", () => {
+    for (const unit of ["http://", "a://?", "a:=", "a:b@", "_auth=", '_auth="'])
+      expect(excerpt(unit.repeat(1_000_000 / unit.length)).length).toBeLessThan(
+        420,
+      );
+  }, 30_000);
+});
