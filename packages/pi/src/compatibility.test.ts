@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
 // Pi compatibility: every public Pi seam PiShip's managed, governance, and
 // lifecycle surfaces rely on is asserted here individually, and exercised
 // where that is cheap and deterministic (no network beyond loopback fixtures,
 // no real model). A Pi upgrade that renames, removes, or changes one of these
 // seams must fail here before it can silently weaken governance.
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
