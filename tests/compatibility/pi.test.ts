@@ -9,7 +9,7 @@ const repoRoot = new URL("../../", import.meta.url);
 // (cross-spawn, minimatch), and for the test runner's vite.
 const SECURITY_PINS = {
   "cross-spawn": "7.1.2",
-  minimatch: "11.0.9",
+  minimatch: "11.0.10",
   vite: "8.3.7",
 };
 function jsonAt(path: string): unknown {

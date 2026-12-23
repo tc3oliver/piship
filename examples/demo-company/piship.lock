@@ -18,7 +18,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.6.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "6dd904a7ca52476a22f9fb0d84a8eeeca53a04035224841da2655144e532564f",
+    "npmLockSha256": "05ff57db14dd64bfcedb260c71a02f77dbeecac32ea95c6b5bb82b514701968b",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -780,9 +780,9 @@
       },
       {
         "path": "node_modules/minimatch",
-        "version": "11.0.9",
-        "integrity": "sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==",
-        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.9.tgz"
+        "version": "11.0.10",
+        "integrity": "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
+        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz"
       },
       {
         "path": "node_modules/ms",
