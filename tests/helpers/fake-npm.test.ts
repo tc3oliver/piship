@@ -30,7 +30,10 @@ describe("the fake npm of the E2E harness", () => {
     ).toBe("passed");
     const signatures = npm("audit", "signatures", "--omit=dev", "--json");
     expect(
-      evaluateSignatures({ ...signatures, stdout: signatures.stdout }),
+      evaluateSignatures(
+        { ...signatures, stdout: signatures.stdout },
+        process.cwd(),
+      ),
     ).toMatchObject({
       verdict: "passed",
     });

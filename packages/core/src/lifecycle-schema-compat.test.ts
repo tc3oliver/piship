@@ -185,10 +185,8 @@ function fakeRun(
 }
 
 const signatureAuditor = () => ({
-  status: 1,
-  stdout: JSON.stringify({
-    error: { summary: "found no installed dependencies to audit", detail: "" },
-  }),
+  status: 0,
+  stdout: '{"invalid":[],"missing":[]}',
   stderr: "",
 });
 

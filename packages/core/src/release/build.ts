@@ -488,7 +488,7 @@ export async function buildRelease(
     // signature check, which reads them, has to finish first, and the tests
     // run on what bundling leaves.
     const unbundledTests = bundle ? undefined : startTests();
-    const signatures = evaluateSignatures(unwrap(await signatureScan));
+    const signatures = evaluateSignatures(unwrap(await signatureScan), payload);
     if (bundle)
       await timer.run("bundle", () =>
         bundleDistribution(payload, {

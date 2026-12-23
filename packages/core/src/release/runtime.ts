@@ -330,7 +330,7 @@ export async function buildRuntimeRelease(
     );
     writeJson(join(root, "licenses", "index.json"), notices.index);
     // The signature check reads the installed packages that bundling replaces.
-    const signatures = evaluateSignatures(unwrap(await signatureScan));
+    const signatures = evaluateSignatures(unwrap(await signatureScan), payload);
     if (!injected)
       await timer.run("bundle", async () =>
         bundleDistribution(payload, {

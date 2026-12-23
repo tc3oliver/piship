@@ -47,7 +47,7 @@ describe("release gates against the real npm registry", () => {
 
   it("signature gate: the real npm audit signatures finds no invalid signature", async (context) => {
     needRegistry(context);
-    const report = evaluateSignatures(await npmSignatureAuditor(repo));
+    const report = evaluateSignatures(await npmSignatureAuditor(repo), repo);
     // The reason carries npm's code, words and exit status.
     expect(report.verdict, report.reason).toBe("passed");
   }, 300_000);

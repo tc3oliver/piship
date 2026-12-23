@@ -72,6 +72,7 @@ export {
 } from "./reproducibility.js";
 export {
   evaluateSignatures,
+  signatureWarning,
   evaluateVulnerabilities,
   npmAuditScanner,
   npmSignatureAuditor,

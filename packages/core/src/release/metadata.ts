@@ -122,9 +122,9 @@ export interface ReleaseMetadata {
 /**
  * Result of `npm audit signatures` over the installed payload packages.
  * `passed`: no invalid signature or attestation (packages without a registry
- * signature are listed in `missing`). `unavailable`: the check could not run,
- * for example because the Sigstore trust root or the registry keys could not
- * be fetched; `reason` says why. Invalid signatures never produce a release.
+ * signature are listed in `missing`). `unavailable`: no registry offered
+ * signing keys or signatures; `reason` says so. Older releases also record it
+ * for a check that could not run. Invalid signatures never produce a release.
  */
 export interface SignatureReport {
   readonly tool: string;
@@ -134,10 +134,15 @@ export interface SignatureReport {
   readonly reason?: string;
 }
 
+export interface SignatureAuditResult extends CommandResult {
+  /** `npm config list --json` in the payload, to tell the registries in use. */
+  readonly npmConfig?: string;
+}
+
 /** Runs the registry signature check in the payload directory. */
 export type SignatureAuditor = (
   payloadDirectory: string,
-) => Promise<CommandResult> | CommandResult;
+) => Promise<SignatureAuditResult> | SignatureAuditResult;
 
 export interface VulnerabilityFinding {
   readonly id: string;
