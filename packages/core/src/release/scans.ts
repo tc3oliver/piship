@@ -8,10 +8,11 @@ import {
   rmSync,
 } from "node:fs";
 import { join } from "node:path";
-import { redact } from "@piship/contracts";
+import { PiShipError, redact } from "@piship/contracts";
 import type { ReleaseManifest } from "@piship/schema";
 import {
   VULNERABILITY_REPORT_SCHEMA,
+  type CommandResult,
   type SignatureAuditResult,
   type SignatureReport,
   type VulnerabilityFinding,
@@ -208,27 +209,57 @@ export async function withWorkspaceManifests<T>(
 /**
  * `npm audit signatures` over the installed payload. It reads the payload's
  * `node_modules` and needs the registry and the Sigstore trust root. When npm
- * answers `NO_SIGNING_REGISTRY`, its effective configuration is read too.
+ * answers `NO_SIGNING_REGISTRY`, the registries it uses are read too.
  */
 export function npmSignatureAuditor(
   payloadDirectory: string,
 ): Promise<SignatureAuditResult> {
-  const npm = (command: string) => {
-    const options = {
-      cwd: payloadDirectory,
-      maxBuffer: 64 * 1024 * 1024,
-      timeout: 300_000,
-    };
-    return process.platform === "win32"
-      ? runCommand("cmd.exe", ["/d", "/s", "/c", `npm ${command}`], options)
-      : runCommand("npm", command.split(" "), options);
-  };
   return withWorkspaceManifests(payloadDirectory, async () => {
-    const result = await npm("audit signatures --omit=dev --json");
-    return result.stdout.includes(NO_SIGNING_REGISTRY)
-      ? { ...result, npmConfig: (await npm("config list --json")).stdout }
-      : result;
+    const result = await runNpm(
+      "audit signatures --omit=dev --json",
+      payloadDirectory,
+    );
+    if (!result.stdout.includes(NO_SIGNING_REGISTRY)) return result;
+    const registries = await npmRegistrySettings(payloadDirectory);
+    return registries ? { ...result, registries } : result;
   });
+}
+
+function runNpm(command: string, cwd: string): Promise<CommandResult> {
+  const options = { cwd, maxBuffer: 64 * 1024 * 1024, timeout: 300_000 };
+  return process.platform === "win32"
+    ? runCommand("cmd.exe", ["/d", "/s", "/c", `npm ${command}`], options)
+    : runCommand("npm", command.split(" "), options);
+}
+
+/**
+ * The settings that decide which registry npm asks for a package, as npm
+ * resolves them in `directory`. Registry URLs are cut to their origin, so no
+ * credential leaves this function. `undefined` when npm cannot say.
+ */
+export async function npmRegistrySettings(
+  directory: string,
+): Promise<Readonly<Record<string, string>> | undefined> {
+  const listing = await runNpm("config list --long", directory);
+  if (listing.status !== 0) return undefined;
+  const settings: Record<string, string> = {};
+  for (const line of listing.stdout.split(/\r?\n/)) {
+    // What follows is for `npm publish` only.
+    if (line.startsWith('; "publishConfig"')) break;
+    const [, key, quoted] =
+      /^(@[^\s=]+:registry|registry|scope|replace-registry-host) = (".*")$/.exec(
+        line,
+      ) ?? [];
+    if (!key || !quoted) continue;
+    const value = JSON.parse(quoted) as string;
+    settings[key] =
+      key.endsWith("registry") && value
+        ? URL.canParse(value)
+          ? new URL(value).origin
+          : "unreadable"
+        : value;
+  }
+  return settings.registry ? settings : undefined;
 }
 
 const OFFICIAL_REGISTRY = "registry.npmjs.org";
@@ -237,48 +268,61 @@ const isOfficial = (url: string) =>
   new URL(url).hostname.replace(/\.$/, "") === OFFICIAL_REGISTRY;
 
 /**
- * Why the payload's packages cannot all be said to come from registries other
- * than the official one, or `undefined` when they can. Each package is asked
- * of the registry npm configures for its scope. A locked official URL counts
- * too when `replace-registry-host` keeps npm from rewriting it. Anything
- * unreadable is a reason.
+ * Why the no-keys answer cannot be accepted, or `undefined` when it can.
+ * Each package is asked of the registry for its scope, else the one for npm's
+ * `scope` setting, else the default. A locked official URL counts too when
+ * `replace-registry-host` keeps npm from rewriting it.
  */
-function officialRegistryUse(
-  npmConfig: string | undefined,
+function noKeysObjection(
+  settings: Readonly<Record<string, string>> | undefined,
   payloadDirectory: string,
-): string | undefined {
+): { readonly reason: string; readonly official: boolean } | undefined {
+  const unknown = (what: string) => ({
+    reason: `${what} could not be read`,
+    official: false,
+  });
+  if (!settings) return unknown("the registry configuration");
+  let packages: Record<
+    string,
+    { name?: string; resolved?: string; dev?: boolean; link?: boolean }
+  >;
   try {
-    const config = JSON.parse(npmConfig ?? "") as Record<string, unknown>;
-    const lock = JSON.parse(
-      readFileSync(join(payloadDirectory, "package-lock.json"), "utf8"),
-    ) as {
-      packages: Record<
-        string,
-        { name?: string; resolved?: string; dev?: boolean; link?: boolean }
-      >;
-    };
-    const replace = config["replace-registry-host"] ?? "npmjs";
-    const rewritten = ["npmjs", "always", OFFICIAL_REGISTRY].includes(
-      String(replace),
+    packages = Object.assign(
+      {},
+      JSON.parse(
+        readFileSync(join(payloadDirectory, "package-lock.json"), "utf8"),
+      ).packages,
     );
-    for (const [path, entry] of Object.entries(lock.packages)) {
+  } catch {
+    return unknown("the payload's package lock");
+  }
+  const registryOf = (scope: string | undefined) =>
+    scope ? settings[`${scope.replace(/^@?/, "@")}:registry`] : undefined;
+  const replace = settings["replace-registry-host"] || "npmjs";
+  const rewritten = ["npmjs", "always", OFFICIAL_REGISTRY].includes(replace);
+  try {
+    for (const [path, entry] of Object.entries(packages)) {
       const at = path.lastIndexOf("node_modules/");
       if (at === -1 || entry.dev || entry.link) continue;
       const name = entry.name ?? path.slice(at + "node_modules/".length);
-      const scoped = name.startsWith("@")
-        ? config[`${name.split("/")[0]}:registry`]
-        : undefined;
+      const registry =
+        registryOf(name.startsWith("@") ? name.split("/")[0] : undefined) ||
+        registryOf(settings.scope) ||
+        settings.registry;
       if (
-        isOfficial(String(scoped ?? config.registry)) ||
+        isOfficial(String(registry)) ||
         (!rewritten &&
           entry.resolved?.startsWith("http") &&
           isOfficial(entry.resolved))
       )
-        return `${name} comes from ${OFFICIAL_REGISTRY}, which provides signatures`;
+        return {
+          reason: `${name} comes from ${OFFICIAL_REGISTRY}, which provides signatures`,
+          official: true,
+        };
     }
     return undefined;
   } catch {
-    return "the registries in use could not be determined";
+    return unknown("the registry configuration");
   }
 }
 
@@ -323,15 +367,23 @@ const UNTRUSTED_CODES: ReadonlySet<unknown> = new Set([
 const UNTRUSTED_ACTION =
   "Do not release this payload; investigate the package and the registry it came from. A registry mirror that serves npm's signatures must also serve their keys at `/-/npm/v1/keys`";
 
-const UNREADABLE_ACTION =
-  "The release was not built, and this is not a verdict on any signature. Check that the build can reach the registry it uses (`npm config get registry`) and the Sigstore trust root at tuf-repo-cdn.sigstore.dev, through any proxy, and that npm's credentials for the registry are valid. Then run the release again";
+const NOT_FINISHED =
+  "The release was not built: the signature check did not finish, so the signatures are not verified.";
 
-const unreadable = (detail: string) =>
-  gate(
+const unreadable = (
+  detail: string,
+  retryable = true,
+  next = "Check that the build can reach the registry it uses (`npm config get registry`) and the Sigstore trust root at tuf-repo-cdn.sigstore.dev, through any proxy, and that npm's credentials for the registry are valid. Then run the release again",
+) =>
+  new PiShipError(
     "UPDATE_FAILED",
-    "signature",
-    `signature data could not be read ${detail}`,
-    UNREADABLE_ACTION,
+    `Release gate signature: signature data could not be read ${detail}`,
+    {
+      component: "release",
+      sanitizedDetail: { gate: "signature" },
+      userAction: `${NOT_FINISHED} ${next}`,
+      retryable,
+    },
   );
 
 /**
@@ -339,8 +391,8 @@ const unreadable = (detail: string) =>
  * output. An invalid registry signature or attestation, or an error in
  * `UNTRUSTED_CODES`, fails with `INTEGRITY_FAILED`. A missing signature is
  * recorded. Any other error, or output that is no report, means the check did
- * not finish and fails with `UPDATE_FAILED`. The one exception is
- * `NO_SIGNING_REGISTRY`, which is recorded as `unavailable`.
+ * not finish and fails with `UPDATE_FAILED`. The one exception is npm's own
+ * `NO_SIGNING_REGISTRY` answer, which is recorded as `unavailable`.
  */
 export function evaluateSignatures(
   result: SignatureAuditResult,
@@ -391,10 +443,21 @@ export function evaluateSignatures(
       `untrusted registry signature or content (${String(code)}): ${excerpt(summary ?? result.stderr)}`,
       UNTRUSTED_ACTION,
     );
-  if (code === undefined && summary === NO_SIGNING_REGISTRY) {
-    const official = officialRegistryUse(result.npmConfig, payloadDirectory);
-    if (official)
-      throw unreadable(`(${exit}): npm found no signing keys, but ${official}`);
+  if (
+    result.status === 1 &&
+    Object.keys(parsed ?? {}).join() === "error" &&
+    code === undefined &&
+    summary === NO_SIGNING_REGISTRY
+  ) {
+    const objection = noKeysObjection(result.registries, payloadDirectory);
+    if (objection)
+      throw unreadable(
+        `(${exit}): npm found no signing keys, but ${objection.reason}`,
+        false,
+        objection.official
+          ? "Running it again will not help: check which registry npm uses for each scope (`npm config list`), and any proxy or mirror in front of it"
+          : "Check `npm config list` and the payload's package lock where the release runs, then run the release again",
+      );
     return {
       tool: SIGNATURE_TOOL,
       verdict: "unavailable",

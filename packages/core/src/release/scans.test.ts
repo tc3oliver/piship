@@ -9,9 +9,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { workspacePackages } from "../runtime-dependencies.js";
-import { excerpt, withWorkspaceManifests } from "./scans.js";
+import {
+  excerpt,
+  npmRegistrySettings,
+  withWorkspaceManifests,
+} from "./scans.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -128,4 +132,51 @@ describe("credentials in npm's words", () => {
         420,
       );
   }, 30_000);
+});
+
+describe("npmRegistrySettings", () => {
+  it("reads each registry's origin from real npm, without credentials", async () => {
+    const root = mkdtempSync(join(tmpdir(), "piship-npm-config-"));
+    const uuid = "12345678-1234-1234-1234-123456789abc";
+    try {
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({
+          name: "app",
+          publishConfig: { registry: "https://publish.example/" },
+        }),
+      );
+      writeFileSync(
+        join(root, "npmrc"),
+        [
+          "registry=https://someone:hunter2pass@mirror.example/npm/",
+          `@a:registry=https://a.example/${uuid}/`,
+          `@b:registry=https://${uuid}@b.example/`,
+          `@c:registry=https://${uuid}.mirror.example/`,
+          "@d:registry=https://tokenOnlyUser@mirror.example/",
+          "scope=@a",
+        ].join("\n"),
+      );
+      writeFileSync(join(root, "globalrc"), "");
+      vi.stubEnv("npm_config_userconfig", join(root, "npmrc"));
+      vi.stubEnv("npm_config_globalconfig", join(root, "globalrc"));
+      vi.stubEnv("npm_config_registry", undefined);
+      vi.stubEnv("npm_config_scope", undefined);
+      const settings = await npmRegistrySettings(root);
+      expect(settings).toMatchObject({
+        registry: "https://mirror.example",
+        "@a:registry": "https://a.example",
+        "@b:registry": "https://b.example",
+        "@c:registry": "https://***.mirror.example",
+        "@d:registry": "https://mirror.example",
+        scope: "@a",
+      });
+      expect(JSON.stringify(settings)).not.toMatch(
+        /hunter2|tokenOnly|12345678/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

@@ -266,7 +266,12 @@ describe("runtime release", () => {
       buildRuntimeRelease({
         outputRoot,
         assemble: fakeAssemble(),
-        runTest: () => ({ status: 0, stdout: "", stderr: "" }),
+        bundleSearchTools: fakeSearchTools,
+        runTest: () => ({
+          status: 0,
+          stdout: `${PISHIP_VERSION}\n`,
+          stderr: "",
+        }),
         scanner: () => ({ auditReportVersion: 2, vulnerabilities: {} }),
         signatureAuditor: () => ({
           status: 1,
@@ -274,7 +279,10 @@ describe("runtime release", () => {
           stderr: "",
         }),
       }),
-    ).rejects.toMatchObject({ code: "UPDATE_FAILED" });
+    ).rejects.toMatchObject({
+      code: "UPDATE_FAILED",
+      message: expect.stringContaining("Release gate signature"),
+    });
     expect(
       readdirSync(outputRoot, { recursive: true }).filter((file) =>
         /\.tar|runtime\.json|checksums/.test(String(file)),

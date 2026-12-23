@@ -345,8 +345,10 @@ const NO_KEYS =
 
 const MIRROR = "https://mirror.example/npm/";
 const OFFICIAL = "https://registry.npmjs.org/";
-const mirrorConfig = (extra: Record<string, string> = {}) =>
-  JSON.stringify({ registry: MIRROR, ...extra });
+const mirrorConfig = (extra: Record<string, string> = {}) => ({
+  registry: MIRROR,
+  ...extra,
+});
 
 /** A payload directory whose lock records official URLs, as PiShip's does. */
 function lockedPayload(...names: string[]) {
@@ -365,11 +367,17 @@ function lockedPayload(...names: string[]) {
   );
   return directory;
 }
-const noKeys = (npmConfig?: string, summary = NO_KEYS) => ({
+const noKeys = (registries?: Record<string, string>, summary = NO_KEYS) => ({
   status: 1,
   stdout: JSON.stringify({ error: { summary, detail: "" } }),
   stderr: "",
-  ...(npmConfig === undefined ? {} : { npmConfig }),
+  ...(registries ? { registries } : {}),
+});
+
+const failure = (code: string, text: string) => ({
+  status: 1,
+  stdout: JSON.stringify({ error: { code, summary: text, detail: "" } }),
+  stderr: "",
 });
 
 function build(path: string, options: Parameters<typeof buildRelease>[1] = {}) {
@@ -1598,7 +1606,7 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));`,
         status: 1,
         stdout: JSON.stringify({ error: { summary: NO_KEYS, detail: "" } }),
         stderr: "",
-        npmConfig: mirrorConfig(),
+        registries: mirrorConfig(),
       }),
     });
     expect(built.metadata.signatures).toEqual({
@@ -1867,34 +1875,93 @@ describe("evaluateSignatures", () => {
   it.each([
     ["other wording", noKeys(mirrorConfig(), `${NO_KEYS}.`)],
     ["surrounding text", noKeys(mirrorConfig(), `${NO_KEYS}\nand more`)],
-    ["the official registry", noKeys(JSON.stringify({ registry: OFFICIAL }))],
+    ["the official registry", noKeys({ registry: OFFICIAL })],
     [
       "the official registry for one scope",
       noKeys(mirrorConfig({ "@scope:registry": OFFICIAL })),
     ],
     [
       "official packages beside a mirror's scope",
-      noKeys(JSON.stringify({ registry: OFFICIAL, "@scope:registry": MIRROR })),
+      noKeys({ registry: OFFICIAL, "@scope:registry": MIRROR }),
     ],
     [
       "locked official URLs npm does not rewrite",
       noKeys(mirrorConfig({ "replace-registry-host": "never" })),
     ],
     ["no npm configuration", noKeys()],
-    [
-      "an unreadable registry",
-      noKeys(JSON.stringify({ registry: "nonsense" })),
-    ],
+    ["an unreadable registry", noKeys({ registry: "unreadable" })],
   ])("aborts the no-keys answer on %s", (_label, output) => {
     expect(() =>
       evaluateSignatures(output, lockedPayload("alpha", "@scope/beta")),
     ).toThrow(/Release gate signature: signature data could not be read/);
   });
 
+  it.each([
+    { ...noKeys(mirrorConfig()), status: null },
+    { ...noKeys(mirrorConfig()), status: 0 },
+    {
+      ...noKeys(mirrorConfig()),
+      stdout: JSON.stringify({ error: { summary: NO_KEYS }, invalid: [] }),
+    },
+    {
+      ...noKeys(mirrorConfig()),
+      stdout: JSON.stringify({ error: { summary: NO_KEYS }, extra: 1 }),
+    },
+  ])("aborts on answer shape %#", (output) => {
+    expect(() => evaluateSignatures(output, lockedPayload("alpha"))).toThrow(
+      /signature data could not be read/,
+    );
+  });
+
+  it.each([
+    noKeys(mirrorConfig({ scope: "@own", "@own:registry": OFFICIAL })),
+    noKeys(mirrorConfig({ scope: "own", "@own:registry": OFFICIAL })),
+  ])("aborts on registry settings %#", (output) => {
+    expect(() => evaluateSignatures(output, lockedPayload("alpha"))).toThrow(
+      /comes from registry\.npmjs\.org/,
+    );
+  });
+
+  it("follows npm's choice of registry for each package", () => {
+    expect(
+      evaluateSignatures(
+        noKeys({
+          registry: OFFICIAL,
+          scope: "@own",
+          "@own:registry": MIRROR,
+        }),
+        lockedPayload("alpha"),
+      ).verdict,
+    ).toBe("unavailable");
+  });
+
+  it.each([
+    [true, failure("E500", "no answer")],
+    [true, { status: null, stdout: "", stderr: "timed out after 300 s" }],
+    [false, noKeys({ registry: OFFICIAL })],
+    [false, noKeys()],
+  ])("says whether running again can help: %s %#", (retryable, output) => {
+    const error = caught(() =>
+      evaluateSignatures(output, lockedPayload("alpha")),
+    ) as Error & { retryable?: boolean; userAction?: string };
+    expect(error.retryable).toBe(retryable);
+    expect(error.userAction).toContain("the signature check did not finish");
+  });
+
+  it("says the registry configuration could not be read", () => {
+    const error = caught(() =>
+      evaluateSignatures(noKeys(), lockedPayload("alpha")),
+    );
+    expect(error.message).toContain(
+      "the registry configuration could not be read",
+    );
+    expect(error.userAction).not.toContain("can reach");
+  });
+
   it("aborts the no-keys answer when the payload lock cannot be read", () => {
     expect(() =>
       evaluateSignatures(noKeys(mirrorConfig()), `${lockedPayload()}/absent`),
-    ).toThrow(/could not be determined/);
+    ).toThrow(/package lock could not be read/);
   });
 
   it("fails on invalid entries even when npm exits 0", () => {
@@ -1912,12 +1979,6 @@ describe("evaluateSignatures", () => {
 });
 
 describe("the registry signature check on an npm error", () => {
-  const failure = (code: string, text: string) => ({
-    status: 1,
-    stdout: JSON.stringify({ error: { code, summary: text, detail: "" } }),
-    stderr: "",
-  });
-
   it("fails at once on an invalid signature", async () => {
     const { path } = project();
     let attempts = 0;
@@ -2010,6 +2071,24 @@ describe("the registry signature check on an npm error", () => {
     );
     expect(readdirSync(join(dir, "dist", "releases"))).toEqual([]);
   });
+
+  it.each([
+    ["the first cut", 70, 300],
+    ["the second cut", 300, 110],
+  ])(
+    "redacts before it truncates, so a token across %s leaves no part",
+    (_label, before, after) => {
+      const token = `npm_${"a1b2c3d4e5f6".repeat(3)}`;
+      const text = `${"x ".repeat(before)}${token}${" y".repeat(after)}`;
+      const { message } = caught(() =>
+        evaluateSignatures(failure("E401", text), lockedPayload()),
+      );
+      expect(message).toContain(" ... ");
+      expect(message).not.toContain("npm_");
+      expect(message).not.toContain("a1b2c3");
+      expect(message).not.toContain("d4e5f6");
+    },
+  );
 
   it("keeps no credential in a gate message, and bounds it", () => {
     const secrets = [

@@ -135,8 +135,8 @@ export interface SignatureReport {
 }
 
 export interface SignatureAuditResult extends CommandResult {
-  /** `npm config list --json` in the payload, to tell the registries in use. */
-  readonly npmConfig?: string;
+  /** npm's registry settings in the payload, registry URLs as origins. */
+  readonly registries?: Readonly<Record<string, string>>;
 }
 
 /** Runs the registry signature check in the payload directory. */
