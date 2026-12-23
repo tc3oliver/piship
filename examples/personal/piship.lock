@@ -19,7 +19,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.11.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "5ce6568ce2cad1a8490226f47aa4e729523a483d40997f099d880cae9ba834e0",
+    "npmLockSha256": "d5626dfd3c36885296b88cf5f8da3dd9c1061813fa3eb0a3b0f15033ef2fab84",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -563,9 +563,9 @@
       },
       {
         "path": "node_modules/@types/node",
-        "version": "22.20.5",
-        "integrity": "sha512-U2+DNr+wSjpsTS/wZGYHq7GcwfuSmKiKvoPvK22zwTlRhU91yOniN4qRR5KhIjvif7ysw/dz/hKmfDH0Ris4aA==",
-        "resolved": "https://registry.npmjs.org/@types/node/-/node-22.20.5.tgz"
+        "version": "22.20.8",
+        "integrity": "sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==",
+        "resolved": "https://registry.npmjs.org/@types/node/-/node-22.20.8.tgz"
       },
       {
         "path": "node_modules/@types/retry",
@@ -732,9 +732,9 @@
       },
       {
         "path": "node_modules/jose",
-        "version": "6.2.15",
-        "integrity": "sha512-qdF6ewcZARtef63fJ9AKKZPgxw+t7USH6HLXYcD4CrdmSvDp79rpJSPFEKc90QBeGS63u1KQtN2MZQHC0yDIzA==",
-        "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.15.tgz"
+        "version": "6.3.1",
+        "integrity": "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==",
+        "resolved": "https://registry.npmjs.org/jose/-/jose-6.3.1.tgz"
       },
       {
         "path": "node_modules/json-bigint",
@@ -810,9 +810,9 @@
       },
       {
         "path": "node_modules/oauth4webapi",
-        "version": "3.8.8",
-        "integrity": "sha512-8N28E+a/oxfXWBgOMt+ZP/JUf/XR+IFbvkAEPP3gznXOMv9BpAAwiIj0TFNz3tGTPc0ZQ8zmWBNgN1nAys0gng==",
-        "resolved": "https://registry.npmjs.org/oauth4webapi/-/oauth4webapi-3.8.8.tgz"
+        "version": "3.8.9",
+        "integrity": "sha512-gyn4jpaxyYFm1epl3mwqc1sFShLjT9eq/63JW+Nvk286Lz6FC72pVv/SyhJHxo+sQiHEcjIHs4TtFKX/+Md07A==",
+        "resolved": "https://registry.npmjs.org/oauth4webapi/-/oauth4webapi-3.8.9.tgz"
       },
       {
         "path": "node_modules/openai",
@@ -822,9 +822,9 @@
       },
       {
         "path": "node_modules/openid-client",
-        "version": "6.9.0",
-        "integrity": "sha512-2IvamJR8PAnWHngaCsGGA8TYfcLI2egvuqa9cOQYHIISwIUhxJwwwcCnkgVX95fzZ6J0TAna0aVGUMOxnPeRqg==",
-        "resolved": "https://registry.npmjs.org/openid-client/-/openid-client-6.9.0.tgz"
+        "version": "6.9.1",
+        "integrity": "sha512-wysSRjtNRRpu1S/HCVaQ7LRPSNc42lhS1szB1SihVTcA2kAarpzKyvAd+sjFX41ky7iDblGerORC8ASwpt3zqA==",
+        "resolved": "https://registry.npmjs.org/openid-client/-/openid-client-6.9.1.tgz"
       },
       {
         "path": "node_modules/p-retry",
