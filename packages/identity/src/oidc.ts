@@ -44,11 +44,40 @@ export interface OidcIdentityOptions {
 
 const REFRESH_FAILED = "Identity refresh failed";
 
-function mapError(
-  error: unknown,
+// The only codes a challenged response's body may change the mapping with.
+const BODY_CODES = ["invalid_grant", "server_error", "temporarily_unavailable"];
+
+/**
+ * openid-client throws on a WWW-Authenticate header before it reads the body,
+ * where a 400 names a refused grant or an outage. An unreadable or unlisted
+ * body leaves the error as it was.
+ */
+async function readChallengedBody(error: unknown): Promise<unknown> {
+  if (
+    !(error instanceof client.WWWAuthenticateChallengeError) ||
+    error.status !== 400
+  )
+    return error;
+  try {
+    const body = (await error.response.json()) as { error?: unknown } | null;
+    const code = BODY_CODES.find((known) => known === body?.error);
+    if (code)
+      return new client.ResponseBodyError(error.message, {
+        cause: { error: code },
+        response: error.response,
+      });
+  } catch {
+    // Missing, not JSON, or already consumed.
+  }
+  return error;
+}
+
+async function mapError(
+  thrown: unknown,
   action: string,
   login = "login",
-): PiShipError {
+): Promise<PiShipError> {
+  const error = await readChallengedBody(thrown);
   for (
     let current: unknown = error;
     current;
@@ -100,7 +129,10 @@ function mapError(
   // the identity, so it is never IDENTITY_INVALID or IDENTITY_EXPIRED. The
   // managed fetch may return another realm's Response, so match its shape.
   const answer = (
-    error instanceof client.ResponseBodyError ? error.response : cause
+    error instanceof client.ResponseBodyError ||
+    error instanceof client.WWWAuthenticateChallengeError
+      ? error.response
+      : cause
   ) as Partial<Response> | undefined;
   const status =
     typeof answer?.status === "number" &&
@@ -418,7 +450,7 @@ export class OidcPkceIdentityProvider implements IdentityProvider {
         return config;
       } catch (error) {
         this.#config = undefined;
-        throw mapError(error, "OIDC discovery failed", this.#login);
+        throw await mapError(error, "OIDC discovery failed", this.#login);
       }
     })();
     return this.#config;
@@ -480,7 +512,7 @@ export class OidcPkceIdentityProvider implements IdentityProvider {
         });
         return session(tokens);
       } catch (error) {
-        throw mapError(error, "Sign-in failed", this.#login);
+        throw await mapError(error, "Sign-in failed", this.#login);
       }
     } finally {
       await receiver.close();
@@ -505,7 +537,7 @@ export class OidcPkceIdentityProvider implements IdentityProvider {
         this.#login,
       );
     } catch (error) {
-      throw mapError(error, REFRESH_FAILED, this.#login);
+      throw await mapError(error, REFRESH_FAILED, this.#login);
     }
   }
 
@@ -523,7 +555,8 @@ export class OidcPkceIdentityProvider implements IdentityProvider {
           token_type_hint: hint,
         });
       } catch (error) {
-        failures.push(`${hint}: ${mapError(error, "revocation").message}`);
+        const { message } = await mapError(error, "revocation");
+        failures.push(`${hint}: ${message}`);
       }
     }
     if (failures.length)

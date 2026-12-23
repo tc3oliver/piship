@@ -345,6 +345,87 @@ describe("OIDC Authorization Code + PKCE (deterministic fixture, not live eviden
       },
     );
 
+    /** The fixture's token endpoint errors, sent with a WWW-Authenticate header. */
+    const challenged = (challenge: string, consume = false) => {
+      const managed = createManagedFetch(DEFAULT_NETWORK_POLICY);
+      const fetch: ManagedFetch = async (url, init) => {
+        const response = await managed(url, init);
+        if (response.ok || !url.toString().endsWith("/idp/token"))
+          return response;
+        const headers = new Headers(response.headers);
+        headers.set("www-authenticate", challenge);
+        const copy = new Response(await response.text(), {
+          status: response.status,
+          headers,
+        });
+        if (consume) await copy.text();
+        return copy;
+      };
+      return provider({ fetch });
+    };
+    const WELL_FORMED = 'Bearer realm="idp", error="invalid_token"';
+    // Not RFC 9110, but oauth4webapi 3.8.9 parses it.
+    const MALFORMED = 'Bearer , Basic realm="idp"';
+
+    describe.each([
+      ["well-formed", WELL_FORMED],
+      ["malformed", MALFORMED],
+    ])("with a %s WWW-Authenticate header", (_, challenge) => {
+      it.each([
+        [{ status: 503, retryAfter: 7 }, "GATEWAY_UNREACHABLE", true, 7_000],
+        [{ status: 429, retryAfter: 4 }, "GATEWAY_RATE_LIMITED", true, 4_000],
+        [
+          {
+            status: 400,
+            body: {
+              error: "invalid_grant",
+              error_description: PAGE_SENTINEL,
+            },
+          },
+          "IDENTITY_EXPIRED",
+          false,
+          undefined,
+        ],
+      ] as const)("refresh: maps %j to %s", async (...row) => {
+        const [fault, code, retryable, retryAfterMs] = row;
+        const identity = challenged(challenge);
+        const session = await identity.login({ openUrl: approve });
+        services.knobs.tokenFaults.push(fault);
+        const error = (await identity
+          .refresh(session)
+          .catch((caught: unknown) => caught)) as PiShipError;
+        expect(error).toMatchObject({ code, retryable });
+        expect(error.retryAfterMs).toBe(retryAfterMs);
+        expectNoSecret(error, [session.refreshToken?.reveal() ?? "missing"]);
+      });
+    });
+
+    it.each([
+      [{ status: 401, body: { error: "invalid_client" } }, false],
+      [{ status: 400, body: { error: "invalid_client" } }, false],
+      [{ status: 401, body: { error: "invalid_grant" } }, false],
+      [{ status: 400, body: { error: PAGE_SENTINEL } }, false],
+      [{ status: 400, body: `<html>${PAGE_SENTINEL}</html>` }, false],
+      [{ status: 400, body: "" }, false],
+      [{ status: 400, body: { error: "invalid_grant" } }, true],
+    ] as const)(
+      "refresh: a challenged %j (body consumed: %s) stays IDENTITY_INVALID",
+      async (fault, consume) => {
+        const identity = challenged(WELL_FORMED, consume);
+        const session = await identity.login({ openUrl: approve });
+        services.knobs.tokenFaults.push(fault);
+        const error = await identity
+          .refresh(session)
+          .catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(PiShipError);
+        expect(error).toMatchObject({
+          code: "IDENTITY_INVALID",
+          retryable: false,
+        });
+        expectNoSecret(error, [session.refreshToken?.reveal() ?? "missing"]);
+      },
+    );
+
     it("refresh: an invalid_grant names the branded login command, or plain login without one", async () => {
       for (const [command, action] of [
         ["acmecode", "Run acmecode login"],
