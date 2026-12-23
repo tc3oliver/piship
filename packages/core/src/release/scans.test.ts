@@ -11,7 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { workspacePackages } from "../runtime-dependencies.js";
-import { excerpt, withWorkspaceManifests } from "./scans.js";
+import {
+  evaluateSignatures,
+  excerpt,
+  npmSignatureAuditor,
+  withWorkspaceManifests,
+} from "./scans.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -94,5 +99,85 @@ describe("the excerpt of npm's output in a gate message", () => {
     expect(line.length).toBeLessThan(420);
     expect(excerpt("short\n output")).toBe("short output");
     expect(excerpt(" \n")).toBe("no output");
+  });
+});
+
+describe("the registry signature check's retry", () => {
+  const output = (body: object, status = 1) => ({
+    status,
+    stdout: JSON.stringify(body),
+    stderr: "",
+  });
+  const unreadable = output({
+    error: {
+      code: "FETCH_ERROR",
+      summary:
+        "invalid json response body at https://registry.npmjs.org/-/npm/v1/attestations/a@1.0.0 reason: Unexpected token 'O', \"OK \" is not valid JSON",
+    },
+  });
+  const clean = output({ invalid: [], missing: [] }, 0);
+
+  /** Run the auditor over `results` in turn; the last one repeats. */
+  async function audit(...results: ReturnType<typeof output>[]) {
+    const caches: (string | undefined)[] = [];
+    const result = await npmSignatureAuditor("no-such-payload", {
+      delays: [0, 0],
+      run: async (_file, _args, options) => {
+        caches.push(options.env?.npm_config_cache);
+        return results[Math.min(caches.length, results.length) - 1] ?? clean;
+      },
+    });
+    return { result, caches };
+  }
+
+  it("retries an unreadable attestations response with an empty cache", async () => {
+    const { result, caches } = await audit(unreadable, clean);
+    expect(evaluateSignatures(result).verdict).toBe("passed");
+    expect(caches).toHaveLength(2);
+    expect(caches[0]).toBeUndefined();
+    expect(caches[1]).toContain("piship-npm-cache-");
+    expect(existsSync(caches[1] as string)).toBe(false);
+  });
+
+  it("fails the gate after three unreadable responses", async () => {
+    const { result, caches } = await audit(unreadable);
+    expect(caches).toHaveLength(3);
+    expect(new Set(caches).size).toBe(3);
+    expect(() => evaluateSignatures(result)).toThrow(
+      /Release gate signature: the registry's attestations response could not be read: FETCH_ERROR/,
+    );
+  });
+
+  it.each([
+    [
+      "an invalid signature",
+      output({
+        invalid: [{ name: "a", version: "1.0.0", code: "EINTEGRITYSIGNATURE" }],
+        missing: [],
+      }),
+    ],
+    [
+      "a missing signature",
+      output({ invalid: [], missing: [{ name: "a", version: "1.0.0" }] }),
+    ],
+    [
+      "a missing signing key",
+      output({ error: { code: "EMISSINGSIGNATUREKEY", summary: "no key" } }),
+    ],
+    ["another error", output({ error: { code: "E503", summary: "busy" } })],
+    [
+      "unreadable keys",
+      output({
+        error: {
+          code: "FETCH_ERROR",
+          summary:
+            "invalid json response body at https://registry.npmjs.org/-/npm/v1/keys reason: x",
+        },
+      }),
+    ],
+  ])("does not retry %s", async (_label, first) => {
+    const { result, caches } = await audit(first, clean);
+    expect(caches).toHaveLength(1);
+    expect(result).toBe(first);
   });
 });
