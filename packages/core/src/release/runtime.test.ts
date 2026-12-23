@@ -114,7 +114,10 @@ function reseal(
   );
 }
 
-function build(extra?: (payload: string) => void) {
+function build(
+  extra?: (payload: string) => void,
+  unverified?: { readonly packages: readonly string[] },
+) {
   return buildRuntimeRelease({
     outputRoot: temp(),
     assemble: fakeAssemble(extra),
@@ -125,12 +128,25 @@ function build(extra?: (payload: string) => void) {
       status: 0,
       stdout: JSON.stringify({ invalid: [], missing: [] }),
       stderr: "",
+      ...(unverified ? { unverified } : {}),
     }),
     now: () => new Date("2026-06-01T00:00:00Z"),
   });
 }
 
 describe("runtime release", () => {
+  it("records the packages the signature check did not confirm, and still verifies", async () => {
+    const built = await build(undefined, { packages: ["alpha@1.0.0"] });
+    expect(built.metadata.signatures).toMatchObject({
+      verdict: "passed",
+      reason:
+        "signature verification was not confirmed for 1 package: alpha@1.0.0",
+    });
+    await expect(
+      verifyRuntimeRelease(built.directory).then((v) => v.metadata.signatures),
+    ).resolves.toEqual(built.metadata.signatures);
+  });
+
   it("builds a runtime archive that verifies, with the fields a pack binds", async () => {
     const built = await build();
     expect(built.name).toBe(

@@ -40,14 +40,16 @@ const withoutCredentials = (text: string) =>
         const query = url.indexOf("?");
         return query === -1 ? url : `${url.slice(0, query)}?[REDACTED]`;
       })
-      // `user:password@host:port`; the port tells it from `name@version`.
+      // `user:password@host`, where the host is told from a `name@version` by
+      // a port, a bracketed IPv6 address, or all four parts of an IPv4 one.
       .replace(
-        /(?<![^\s"'])((?:[\w-]+=)?)[^\s"':/@=]+:[^\s"'/]+@(?=[\w.-]+:\d)/g,
+        /(?<![^\s"'])((?:[\w.-]+=)?)[^\s"':/@=]+:[^\s"'/]+@(?=\[[0-9a-fA-F:.%]+\]|(?:\d{1,3}\.){3}\d{1,3}(?![\w-]|\.\w)|[\w.-]+:\d)/g,
         "$1[REDACTED]@",
       )
       // `.npmrc` lines, environment variables and JSON, quoted or bare.
+      // Text joined to a quoted value goes with it; JSON's next field stays.
       .replace(
-        /(_(?:auth|authToken|password)(?:\\?["'])?\s*[=:]\s*)(?:\\?"[^"\r\n]*"?|\\?'[^'\r\n]*'?|[^\s"']\S*)/gi,
+        /(_(?:auth|authToken|password)(?:\\?["'])?\s*[=:]\s*)(?:(?:\\?"[^"\r\n]*"?|\\?'[^'\r\n]*'?)[^\s,}\]]*|[^\s"']\S*)/gi,
         "$1[REDACTED]",
       ),
   );
@@ -207,22 +209,154 @@ export async function withWorkspaceManifests<T>(
 }
 
 /**
+ * npm flags under which `httpFetches` reads its log, whatever `.npmrc` says
+ * about the level, colors, or the line prefix.
+ */
+export const HTTP_LOG_FLAGS = "--loglevel=http --color=false --heading=npm";
+
+/**
  * `npm audit signatures` over the installed payload. It reads the payload's
  * `node_modules` and needs the registry and the Sigstore trust root. When npm
- * answers `NO_SIGNING_REGISTRY`, the registries it uses are read too.
+ * answers `NO_SIGNING_REGISTRY`, the registries it uses are read too. After a
+ * report, its http log says which packages it verified; none of that log is
+ * returned.
  */
 export function npmSignatureAuditor(
   payloadDirectory: string,
 ): Promise<SignatureAuditResult> {
   return withWorkspaceManifests(payloadDirectory, async () => {
-    const result = await runNpm(
-      "audit signatures --omit=dev --json",
+    const run = await runNpm(
+      `audit signatures --omit=dev --json ${HTTP_LOG_FLAGS}`,
       payloadDirectory,
     );
-    if (!result.stdout.includes(NO_SIGNING_REGISTRY)) return result;
-    const registries = await npmRegistrySettings(payloadDirectory);
-    return registries ? { ...result, registries } : result;
+    const result = {
+      ...run,
+      stderr: run.stderr.replace(/npm http .*\n?/g, ""),
+    };
+    if (result.stdout.includes(NO_SIGNING_REGISTRY)) {
+      const registries = await npmRegistrySettings(payloadDirectory);
+      return registries ? { ...result, registries } : result;
+    }
+    if (!result.stdout.includes('"invalid"')) return result;
+    const unverified = await unverifiedPackages(payloadDirectory, run.stderr);
+    return unverified ? { ...result, unverified } : result;
   });
+}
+
+/** A URL to compare: no user info, query, fragment, or trailing slash. */
+function plainUrl(text: string): string | undefined {
+  if (!URL.canParse(text)) return undefined;
+  const url = new URL(text);
+  url.username = url.password = url.search = url.hash = "";
+  return url.href.replace(/\/+$/, "");
+}
+
+/** The statuses npm's http log records for each URL it fetched. */
+export function httpFetches(log: string): Map<string, Set<number>> {
+  const fetches = new Map<string, Set<number>>();
+  for (const [, status, text] of log.matchAll(
+    /npm http fetch GET (\d{3}) (\S+)/g,
+  )) {
+    const url = plainUrl(text as string);
+    if (url)
+      fetches.set(url, (fetches.get(url) ?? new Set()).add(Number(status)));
+  }
+  return fetches;
+}
+
+/**
+ * The packages npm was not shown to have verified. npm reports nothing about a
+ * package from a registry without signing keys, so one counts as verified only
+ * when its registry answered the request for them, or is the official one,
+ * whose keys npm takes from the Sigstore trust root instead.
+ */
+async function unverifiedPackages(
+  payloadDirectory: string,
+  log: string,
+): Promise<SignatureAuditResult["unverified"]> {
+  // Nothing here may stop a release, so a failure to read is only reported.
+  const settings = await readRegistrySettings(payloadDirectory).catch(
+    () => undefined,
+  );
+  if (!settings) return { unknown: "the registry configuration" };
+  let locked: LockedPackage[];
+  try {
+    locked = lockedPackages(payloadDirectory);
+  } catch {
+    return { unknown: "the payload's package lock" };
+  }
+  const fetches = httpFetches(log);
+  const verified = (registry: string) => {
+    const plain = plainUrl(registry);
+    if (!plain) return false;
+    const answers = fetches.get(`${plain}/-/npm/v1/keys`);
+    return answers
+      ? [...answers].every((status) => status === 200)
+      : isOfficial(plain);
+  };
+  const packages = locked
+    // npm skips a package the lock names that is not installed here.
+    .filter(({ path }) =>
+      existsSync(join(payloadDirectory, path, "package.json")),
+    )
+    .filter(({ name }) => !verified(registryFor(settings, name)))
+    .map(({ name, version }) => `${name}@${version}`);
+  return packages.length
+    ? { packages: [...new Set(packages)].sort() }
+    : undefined;
+}
+
+interface LockedPackage {
+  readonly path: string;
+  /** The package's own name, also where it is installed under an alias. */
+  readonly name: string;
+  readonly version: string;
+  readonly resolved: string | undefined;
+}
+
+/** The installed production packages the payload's lock names. */
+function lockedPackages(payloadDirectory: string): LockedPackage[] {
+  const packages: Record<
+    string,
+    {
+      name?: string;
+      version?: string;
+      resolved?: string;
+      dev?: boolean;
+      link?: boolean;
+    }
+  > = Object.assign(
+    {},
+    JSON.parse(
+      readFileSync(join(payloadDirectory, "package-lock.json"), "utf8"),
+    ).packages,
+  );
+  return Object.entries(packages).flatMap(([path, entry]) => {
+    const at = path.lastIndexOf("node_modules/");
+    if (at === -1 || entry.dev || entry.link) return [];
+    return [
+      {
+        path,
+        name: entry.name ?? path.slice(at + "node_modules/".length),
+        version: entry.version ?? "",
+        resolved: entry.resolved,
+      },
+    ];
+  });
+}
+
+/** npm's choice: the package's scope, else `scope`'s, else the default. */
+function registryFor(
+  settings: Readonly<Record<string, string>>,
+  name: string,
+): string {
+  const registryOf = (scope: string | undefined) =>
+    scope ? settings[`${scope.replace(/^@?/, "@")}:registry`] : undefined;
+  return String(
+    registryOf(name.startsWith("@") ? name.split("/")[0] : undefined) ||
+      registryOf(settings.scope) ||
+      settings.registry,
+  );
 }
 
 function runNpm(command: string, cwd: string): Promise<CommandResult> {
@@ -239,6 +373,24 @@ function runNpm(command: string, cwd: string): Promise<CommandResult> {
  * throws when npm does not finish, which running again may fix.
  */
 export async function npmRegistrySettings(
+  directory: string,
+): Promise<Readonly<Record<string, string>> | undefined> {
+  const settings = await readRegistrySettings(directory);
+  return (
+    settings &&
+    Object.fromEntries(
+      Object.entries(settings).map(([key, value]) => [
+        key,
+        key.endsWith("registry") && URL.canParse(value)
+          ? new URL(value).origin
+          : value,
+      ]),
+    )
+  );
+}
+
+/** `npmRegistrySettings` with each registry's path, for comparing only. */
+async function readRegistrySettings(
   directory: string,
 ): Promise<Readonly<Record<string, string>> | undefined> {
   // The flags override `.npmrc`: `json` changes the format read below, and
@@ -267,9 +419,7 @@ export async function npmRegistrySettings(
     const value = JSON.parse(quoted) as string;
     settings[key] =
       key.endsWith("registry") && value
-        ? URL.canParse(value)
-          ? new URL(value).origin
-          : "unreadable"
+        ? (plainUrl(value) ?? "unreadable")
         : value;
   }
   return settings.registry ? settings : undefined;
@@ -295,44 +445,24 @@ function noKeysObjection(
     official: false,
   });
   if (!settings) return unknown("the registry configuration");
-  let packages: Record<
-    string,
-    { name?: string; resolved?: string; dev?: boolean; link?: boolean }
-  >;
+  let packages: LockedPackage[];
   try {
-    packages = Object.assign(
-      {},
-      JSON.parse(
-        readFileSync(join(payloadDirectory, "package-lock.json"), "utf8"),
-      ).packages,
-    );
+    packages = lockedPackages(payloadDirectory);
   } catch {
     return unknown("the payload's package lock");
   }
-  const registryOf = (scope: string | undefined) =>
-    scope ? settings[`${scope.replace(/^@?/, "@")}:registry`] : undefined;
   const replace = settings["replace-registry-host"] || "npmjs";
   const rewritten = ["npmjs", "always", OFFICIAL_REGISTRY].includes(replace);
   try {
-    for (const [path, entry] of Object.entries(packages)) {
-      const at = path.lastIndexOf("node_modules/");
-      if (at === -1 || entry.dev || entry.link) continue;
-      const name = entry.name ?? path.slice(at + "node_modules/".length);
-      const registry =
-        registryOf(name.startsWith("@") ? name.split("/")[0] : undefined) ||
-        registryOf(settings.scope) ||
-        settings.registry;
+    for (const { name, resolved } of packages)
       if (
-        isOfficial(String(registry)) ||
-        (!rewritten &&
-          entry.resolved?.startsWith("http") &&
-          isOfficial(entry.resolved))
+        isOfficial(registryFor(settings, name)) ||
+        (!rewritten && resolved?.startsWith("http") && isOfficial(resolved))
       )
         return {
           reason: `${name} comes from ${OFFICIAL_REGISTRY}, which provides signatures`,
           official: true,
         };
-    }
     return undefined;
   } catch {
     return unknown("the registry configuration");
@@ -441,10 +571,19 @@ export function evaluateSignatures(
           .join(", ")}`,
         "Do not release this payload; reinstall the dependency from the trusted registry and investigate its source",
       );
+    const unverified = result.unverified;
     return {
       tool: SIGNATURE_TOOL,
       verdict: "passed",
       missing: missing.map((item) => `${item.name}@${item.version}`).sort(),
+      ...(unverified
+        ? {
+            reason:
+              "packages" in unverified
+                ? `${NOT_CONFIRMED} ${unverified.packages.length} ${unverified.packages.length === 1 ? "package" : "packages"}: ${unverified.packages.join(", ")}`
+                : `${NOT_CONFIRMED} some packages: ${unverified.unknown} could not be read`,
+          }
+        : {}),
     };
   }
   const summary = npmErrorSummary(parsed);
@@ -484,11 +623,26 @@ export function evaluateSignatures(
   );
 }
 
+const NOT_CONFIRMED = "signature verification was not confirmed for";
+
+/** Names the warning lists before it only counts the rest. */
+const WARNED_NAMES = 10;
+
 /** What a release owner must be told about a signature report, if anything. */
-export const signatureWarning = (report: SignatureReport | undefined) =>
-  report?.verdict === "unavailable"
-    ? "The registry provides no signatures, so package signatures were NOT verified"
-    : undefined;
+export function signatureWarning(
+  report: SignatureReport | undefined,
+): string | undefined {
+  if (report?.verdict === "unavailable")
+    return "The registry provides no signatures, so package signatures were NOT verified";
+  if (!report?.reason?.startsWith(NOT_CONFIRMED)) return undefined;
+  const names = report.reason.split(", ");
+  const rest = names.length - WARNED_NAMES;
+  const listed =
+    rest > 0
+      ? `${names.slice(0, WARNED_NAMES).join(", ")} and ${rest} more (all are in release.json, signatures.reason)`
+      : report.reason;
+  return `${listed.charAt(0).toUpperCase()}${listed.slice(1)}`;
+}
 
 /** Apply the release vulnerability policy to npm-audit-v2-shaped JSON. */
 export function evaluateVulnerabilities(
