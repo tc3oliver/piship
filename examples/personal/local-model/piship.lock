@@ -18,7 +18,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.6.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "23743da03d931954e9393875d9e8e181caede300fcd4a4140b627efcc15641b4",
+    "npmLockSha256": "6dd904a7ca52476a22f9fb0d84a8eeeca53a04035224841da2655144e532564f",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -611,9 +611,9 @@
       },
       {
         "path": "node_modules/cross-spawn",
-        "version": "7.0.6",
-        "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
-        "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
+        "version": "7.1.2",
+        "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+        "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz"
       },
       {
         "path": "node_modules/data-uri-to-buffer",
@@ -780,9 +780,9 @@
       },
       {
         "path": "node_modules/minimatch",
-        "version": "11.0.3",
-        "integrity": "sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw==",
-        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.3.tgz"
+        "version": "11.0.9",
+        "integrity": "sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==",
+        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.9.tgz"
       },
       {
         "path": "node_modules/ms",

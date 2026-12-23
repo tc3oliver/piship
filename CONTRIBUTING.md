@@ -82,7 +82,7 @@ Keep Pi dependencies exact-pinned and confined to `packages/pi`. Use public expo
 
 ## Dependency updates
 
-Each example's `piship.lock` records the versions of PiShip's runtime dependencies, so any dependency bump, a Dependabot pull request included, leaves them stale and `npm run check:budgets` and the example tests fail. After `npm ci && npm run build` on the branch, run `npm run relock:examples` and commit the changed locks. `undici` is also a security override in the root `package.json`, which must equal `packages/contracts`' version (`tests/compatibility/pi.test.ts`); Dependabot does not edit overrides, so it proposes undici in a pull request of its own, where the override is bumped by hand.
+Each example's `piship.lock` records the versions of PiShip's runtime dependencies, so any dependency bump, a Dependabot pull request included, leaves them stale and `npm run check:budgets` and the example tests fail. After `npm ci && npm run build` on the branch, run `npm run relock:examples` and commit the changed locks. `undici` is also a security override in the root `package.json`, which must equal `packages/contracts`' version (`tests/compatibility/pi.test.ts`); Dependabot does not edit overrides, so it proposes undici in a pull request of its own, where the override is bumped by hand. `cross-spawn`, `minimatch`, and `vite` are security overrides too, listed in the same test. Overrides do not reach the separate npm lockfiles under `piship.lock.d/packages/`: update a vulnerable transitive dependency there with `npm update <name> --package-lock-only --ignore-scripts --legacy-peer-deps --workspaces=false` in that package's directory, then `npm run relock:examples`.
 
 ## Changesets and pull requests
 

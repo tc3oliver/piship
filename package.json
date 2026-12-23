@@ -33,7 +33,10 @@
     "@earendil-works/pi-schema": "1.6.0",
     "@earendil-works/pi-telemetry": "1.6.0",
     "@earendil-works/pi-tui": "1.6.0",
-    "undici": "8.12.4"
+    "undici": "8.12.4",
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.9",
+    "vite": "8.3.7"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
