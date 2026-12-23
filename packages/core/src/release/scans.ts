@@ -40,10 +40,9 @@ const withoutCredentials = (text: string) =>
         const query = url.indexOf("?");
         return query === -1 ? url : `${url.slice(0, query)}?[REDACTED]`;
       })
-      // `user:password@host`, where the host is told from a `name@version` by
-      // a port, a bracketed IPv6 address, or all four parts of an IPv4 one.
+      // `user:password@host:port`; the port tells it from `name@version`.
       .replace(
-        /(?<![^\s"'])((?:[\w.-]+=)?)[^\s"':/@=]+:[^\s"'/]+@(?=\[[0-9a-fA-F:.%]+\]|(?:\d{1,3}\.){3}\d{1,3}(?![\w-]|\.\w)|[\w.-]+:\d)/g,
+        /(?<![^\s"'])((?:[\w-]+=)?)[^\s"':/@=]+:[^\s"'/]+@(?=[\w.-]+:\d)/g,
         "$1[REDACTED]@",
       )
       // `.npmrc` lines, environment variables and JSON, quoted or bare.
@@ -51,6 +50,13 @@ const withoutCredentials = (text: string) =>
       .replace(
         /(_(?:auth|authToken|password)(?:\\?["'])?\s*[=:]\s*)(?:(?:\\?"[^"\r\n]*"?|\\?'[^'\r\n]*'?)[^\s,}\]]*|[^\s"']\S*)/gi,
         "$1[REDACTED]",
+      )
+      // The same after a dotted key, or before a bracketed IPv6 address or all
+      // four parts of an IPv4 one. Last, so that an auth value is gone first:
+      // its key would otherwise be taken for the user name.
+      .replace(
+        /(?<![^\s"'])((?:[\w.-]+=)?)[^\s"':/@=]+:[^\s"'/]+@(?=\[[0-9a-fA-F:.%]+\]|(?:\d{1,3}\.){3}\d{1,3}(?![\w-]|\.\w)|[\w.-]+:\d)/g,
+        "$1[REDACTED]@",
       ),
   );
 
@@ -248,16 +254,19 @@ function plainUrl(text: string): string | undefined {
   if (!URL.canParse(text)) return undefined;
   const url = new URL(text);
   url.username = url.password = url.search = url.hash = "";
+  url.pathname = url.pathname.replace(/\/{2,}/g, "/");
   return url.href.replace(/\/+$/, "");
 }
 
 /** The statuses npm's http log records for each URL it fetched. */
 export function httpFetches(log: string): Map<string, Set<number>> {
   const fetches = new Map<string, Set<number>>();
-  for (const [, status, text] of log.matchAll(
-    /npm http fetch GET (\d{3}) (\S+)/g,
+  // A fresh cached answer is logged without a status. npm's cache holds only
+  // 200 and followed redirects, so it is a 200.
+  for (const [, status = "200", fetched, cached] of log.matchAll(
+    /npm http (?:fetch GET (\d{3}) (\S+)|cache (\S+) [^\n]*\(cache hit\))/g,
   )) {
-    const url = plainUrl(text as string);
+    const url = plainUrl((fetched ?? cached) as string);
     if (url)
       fetches.set(url, (fetches.get(url) ?? new Set()).add(Number(status)));
   }

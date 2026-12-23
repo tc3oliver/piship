@@ -145,6 +145,8 @@ describe("credentials in npm's words", () => {
     ["npm.proxy=FAKEuser:FAKEpw@host:80", "FAKE"],
     ['_auth="FAKEab"FAKErest next', "FAKE"],
     ['_auth="FAKEab\\"FAKErest" next', "FAKE"],
+    ["_password:x@1.2.3.4!FAKEtok", "FAKE"],
+    ["_authToken:ab@[::1]FAKEtok", "FAKE"],
   ])("redacts %s", (text, secret) => {
     const line = excerpt(text);
     expect(line).toContain("[REDACTED]");
@@ -288,6 +290,8 @@ describe("the packages the signature check did not confirm", () => {
   const OFFICIAL = "https://registry.npmjs.org";
   const keys = (registry: string, status = 200) =>
     `npm http fetch GET ${status} ${registry}/-/npm/v1/keys 5ms (cache skip)`;
+  const cached = (registry: string) =>
+    `npm http cache ${registry}/-/npm/v1/keys 5ms (cache hit)`;
   const PACKAGES: Record<string, object> = {
     "node_modules/alpha": { version: "1.0.0" },
     "node_modules/@m/gamma": { version: "2.0.0" },
@@ -346,7 +350,7 @@ describe("the packages the signature check did not confirm", () => {
 
   it.each([
     ["keys were offered", [keys(MIRROR)]],
-    ["keys came from the cache", [keys(MIRROR).replace("skip", "hit")]],
+    ["keys came from the cache", [cached(MIRROR)]],
   ])("records nothing more when %s", async (_label, log) => {
     expect(await audit(mirrored, log)).not.toHaveProperty("reason");
   });
@@ -362,8 +366,18 @@ describe("the packages the signature check did not confirm", () => {
     ["a log in another form", [`npm http GET 200 ${MIRROR}/-/npm/v1/keys`]],
     ["keys of another path on the host", [keys("https://mirror.example/x")]],
     ["one refusal among the answers", [keys(MIRROR), keys(MIRROR, 404)]],
+    ["a refusal beside a cached answer", [cached(MIRROR), keys(MIRROR, 404)]],
+    ["a redirected request for keys", [keys("https://elsewhere.example")]],
   ])("warns on %s", async (_label, log) => {
     expect((await audit(mirrored, log)).reason).toContain("@m/gamma@2.0.0");
+  });
+
+  it("matches a registry configured with more than one trailing slash", async () => {
+    const report = await audit(
+      [`registry = "${OFFICIAL}/"`, `@m:registry = "${MIRROR}//"`],
+      [keys(`${MIRROR}/`)],
+    );
+    expect(report).not.toHaveProperty("reason");
   });
 
   it("asks the configured registry even where the lock's URL is official", async () => {
@@ -408,6 +422,12 @@ describe("the packages the signature check did not confirm", () => {
   });
 });
 
+/** `npm <args>` as `runCommand` runs it on this platform. */
+const npmCommand = (args: readonly string[]): [string, string[]] =>
+  process.platform === "win32"
+    ? ["cmd.exe", ["/d", "/s", "/c", "npm", ...args]]
+    : ["npm", [...args]];
+
 // The classification above reads npm's http log. This fails when a real npm
 // no longer writes it that way; it needs no network beyond this machine.
 describe("npm's http log", () => {
@@ -447,4 +467,53 @@ describe("npm's http log", () => {
       server.close();
     }
   }, 60_000);
+});
+
+describe("npm's http log for an answer from its cache", () => {
+  it("is read from real npm", async () => {
+    const root = mkdtempSync(join(tmpdir(), "piship-npm-cached-"));
+    roots.push(root);
+    writeFileSync(
+      join(root, "package.json"),
+      '{"name":"pkg","version":"1.0.0"}',
+    );
+    // `npm cache add` of a tarball is a request npm caches and logs, and
+    // needs no network. The tarball's path is shaped like a keys request.
+    const packed = await runCommand(...npmCommand(["pack", "--silent"]), {
+      cwd: root,
+    });
+    const tarball = readFileSync(join(root, packed.stdout.trim()));
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests += 1;
+      response.writeHead(200, { "cache-control": "max-age=300" });
+      response.end(tarball);
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/npm`;
+    const url = `${registry}/-/npm/v1/keys`;
+    writeFileSync(join(root, "npmrc"), `registry=${registry}/\n`);
+    writeFileSync(join(root, "globalrc"), "");
+    vi.stubEnv("npm_config_userconfig", join(root, "npmrc"));
+    vi.stubEnv("npm_config_globalconfig", join(root, "globalrc"));
+    vi.stubEnv("npm_config_cache", join(root, "cache"));
+    for (const name of ["registry", "offline", "prefer_online"])
+      vi.stubEnv(`npm_config_${name}`, undefined);
+    try {
+      const add = () =>
+        runCommand(
+          ...npmCommand(["cache", "add", url, ...HTTP_LOG_FLAGS.split(" ")]),
+          { cwd: root },
+        );
+      await add();
+      const before = requests;
+      const second = await add();
+      expect(requests, second.stderr).toBe(before);
+      expect(second.stderr).toContain(`npm http cache ${url}`);
+      expect([...(httpFetches(second.stderr).get(url) ?? [])]).toEqual([200]);
+    } finally {
+      vi.unstubAllEnvs();
+      server.close();
+    }
+  }, 120_000);
 });
