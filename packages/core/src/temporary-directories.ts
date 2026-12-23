@@ -62,6 +62,7 @@ const OS_KINDS: readonly TemporaryKind[] = [
   "verify",
   "launch-check",
   "release-test",
+  "stdin",
 ];
 
 /** The install home, and one distribution's `apps/<id>`. */
@@ -82,8 +83,8 @@ function merge(results: readonly ReclaimResult[]): ReclaimResult {
 type SweepBound = Pick<ReclaimOptions, "deadline" | "monotonic">;
 
 /**
- * Remove the abandoned sandbox, probe, verify, launch-check, and release-test
- * directories under the OS temp directory. Best effort, never throws.
+ * Remove the abandoned sandbox, probe, verify, launch-check, release-test,
+ * and stdin directories under the OS temp directory. Best effort, never throws.
  */
 export function reclaimOsTemporaries(bound: SweepBound = {}): ReclaimResult {
   return reclaimTemporaryDirectories(tmpdir(), OS_KINDS, bound);

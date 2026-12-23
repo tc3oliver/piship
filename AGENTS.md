@@ -24,6 +24,7 @@ Run `npm run check` before completion. For Pi-related changes, also run `npm run
 - Sandbox tests skip when no OS sandbox adapter (bubblewrap on Linux) is available. CI sets `PISHIP_REQUIRE_SANDBOX=1` and `PISHIP_REQUIRE_ISOLATOR=1` on Linux and macOS, so a local skip can still fail there. `tests/ci-guards.test.ts` asserts these CI steps, so changing them in `.github/workflows/ci.yml` needs that test updated too.
 - A new package under `packages/` fails `npm run check:boundaries` until it gets an `allowedLocal` entry in `scripts/check-boundaries.mjs`; a package that ships in the payload must also be listed in `scripts/prepare-build-input.mjs`.
 - Run the PiShip CLI by path: `node packages/cli/dist/bin.js` after a build. PiShip is not published to npm; invoking it through npx fetches an unrelated package.
+- Do not pass `input` to `spawnSync`, `execSync`, or `execFileSync`: a child can hang on macOS. Use `spawnSyncFileInput` (`packages/core/src/spawn-input.ts`). `biome-no-spawn-input.grit` checks this in `npm run lint`.
 - `examples/*/resources/AGENTS.md` and the other example resources are distribution payload, not instructions for this repository. Each example's `piship.lock` records their sha256, so editing a resource or `piship.yaml` needs `piship lock examples/<name>/piship.yaml` to be rerun.
 
 For pull requests, follow the title and evidence guidance in `CONTRIBUTING.md`.
