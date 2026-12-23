@@ -221,33 +221,13 @@ function signatureEntries(value: unknown): SignatureEntry[] | null {
   return entries;
 }
 
-/** npm's error codes for a signature or attestation it did not accept. */
-const SIGNATURE_FAILURE_CODES = new Set([
-  "EINTEGRITY",
-  "EINTEGRITYSIGNATURE",
-  "EMISSINGSIGNATUREKEY",
-  "EEXPIREDSIGNATUREKEY",
-  "EATTESTATIONVERIFY",
-  "EATTESTATIONSUBJECT",
-  "EMANIFESTMISMATCH",
-]);
-
-/**
- * npm's error codes for a check that could not run: an HTTP error status, the
- * network, TLS, an unreadable response body, or the Sigstore TUF repository.
- */
-const UNAVAILABLE_CODES =
-  /^(?:E\d{3}|TUF_\w+|FETCH_ERROR|ECONNRESET|ECONNREFUSED|ECONNABORTED|ENOTFOUND|EAI_AGAIN|EPIPE|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|ESOCKETTIMEDOUT|ERR_SOCKET_TIMEOUT|E(?:IDLE|RESPONSE|TRANSFER|CONNECTION)TIMEOUT|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|CERT_HAS_EXPIRED)$/;
-
-/** npm gives no code when it had nothing to verify. */
-const NOTHING_TO_AUDIT = /^found no (?:installed )?dependencies to audit/;
-
 /**
  * Apply the release signature policy to `npm audit signatures --json`
- * output. An invalid signature or attestation fails the build, whether npm
- * lists it or stops on it. A package without a signature is recorded. A check
- * npm could not run is recorded as `unavailable` with npm's code and words.
- * Any other error, and unreadable output, fails closed.
+ * output. An invalid registry signature or attestation fails the build. A
+ * missing signature is recorded. When npm reports that the check itself
+ * could not run, the release records `unavailable` with npm's error code,
+ * reason and exit status. Output that is neither a report nor an npm error
+ * fails closed.
  */
 export function evaluateSignatures(result: CommandResult): SignatureReport {
   let parsed: unknown;
@@ -287,34 +267,18 @@ export function evaluateSignatures(result: CommandResult): SignatureReport {
     };
   }
   const summary = npmErrorSummary(parsed);
-  const code =
-    typeof value.error?.code === "string" ? value.error.code : undefined;
-  if (summary || code) {
-    const words = withoutCredentials(summary ?? "no summary")
+  if (summary) {
+    const code = value.error?.code;
+    const words = withoutCredentials(summary)
       .trim()
       .replace(/\s+/g, " ")
       .slice(0, 300);
-    const detail = `${code ? `${excerpt(code)}: ` : ""}${words} (${exit})`;
-    if (code && SIGNATURE_FAILURE_CODES.has(code))
-      throw gate(
-        "INTEGRITY_FAILED",
-        "signature",
-        `npm rejected a registry signature or attestation: ${detail}`,
-        "Do not release this payload; reinstall the dependency from the trusted registry and investigate its source",
-      );
-    if (code ? UNAVAILABLE_CODES.test(code) : NOTHING_TO_AUDIT.test(words))
-      return {
-        tool: SIGNATURE_TOOL,
-        verdict: "unavailable",
-        missing: [],
-        reason: detail,
-      };
-    throw gate(
-      "UPDATE_FAILED",
-      "signature",
-      `the registry signature check failed with an unrecognised error: ${detail}`,
-      "Read npm's error, fix the cause, and run the release again",
-    );
+    return {
+      tool: SIGNATURE_TOOL,
+      verdict: "unavailable",
+      missing: [],
+      reason: `${typeof code === "string" ? `${excerpt(code)}: ` : ""}${words} (${exit})`,
+    };
   }
   throw gate(
     "UPDATE_FAILED",

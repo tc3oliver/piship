@@ -19,7 +19,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.6.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "8ef96af8d25cd8d2b7ac218c666b02ebd3f220bd548d50a6dd5a3162c399c9c5",
+    "npmLockSha256": "50a0fd78147d9c2479ae9b157fc024269682501beba03b4da10f5821eae0512a",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -516,9 +516,9 @@
       },
       {
         "path": "node_modules/@smithy/core",
-        "version": "3.41.1",
-        "integrity": "sha512-24LyiHSY0R/MLcbTylurWXU6Uy4lzI6KJgsdzxkNnjT9/OLWc2zGPb/3k5AM1f0vcgCGrExanUG339t+TBiIrA==",
-        "resolved": "https://registry.npmjs.org/@smithy/core/-/core-3.41.1.tgz"
+        "version": "3.42.0",
+        "integrity": "sha512-qyh3zXvxCWOLWa6cyQEsyEDDIwUoBExz6cp5Aj2LOwbO3mgrFB8POL0wggbCXRrUt7gRDkgmVH3w2TP/UBiuFA==",
+        "resolved": "https://registry.npmjs.org/@smithy/core/-/core-3.42.0.tgz"
       },
       {
         "path": "node_modules/@smithy/credential-provider-imds",
@@ -546,9 +546,9 @@
       },
       {
         "path": "node_modules/@smithy/types",
-        "version": "4.20.0",
-        "integrity": "sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A==",
-        "resolved": "https://registry.npmjs.org/@smithy/types/-/types-4.20.0.tgz"
+        "version": "4.21.0",
+        "integrity": "sha512-4zXqqxCPZFUQ5ByaqaCrMCiaKo2aJ7df05sVEy+hdWMtDzNXIkPoy8S0ZpgYZSrBAii/3YtLAAkfq92lNeEd0g==",
+        "resolved": "https://registry.npmjs.org/@smithy/types/-/types-4.21.0.tgz"
       },
       {
         "path": "node_modules/@stablelib/base64",
