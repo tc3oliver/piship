@@ -18,7 +18,7 @@
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.6.0",
     "pishipVersion": "0.13.0",
-    "npmLockSha256": "6dd904a7ca52476a22f9fb0d84a8eeeca53a04035224841da2655144e532564f",
+    "npmLockSha256": "05ff57db14dd64bfcedb260c71a02f77dbeecac32ea95c6b5bb82b514701968b",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
@@ -780,9 +780,9 @@
       },
       {
         "path": "node_modules/minimatch",
-        "version": "11.0.9",
-        "integrity": "sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==",
-        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.9.tgz"
+        "version": "11.0.10",
+        "integrity": "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
+        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz"
       },
       {
         "path": "node_modules/ms",
@@ -1986,7 +1986,7 @@
     "sandbox": "sha256-2cddd847deae4543cd9fe487fc72a1343991bd165b68e1722b7fc4a24f2ebc10",
     "audit": "sha256-6a3264a8afc7840e6501d491880321085df75c830ad4faf0fecc9aa4dcd743ed",
     "access": "sha256-1839080b63242dee1ac25e5e0d9e7378e7290eede9a12d1073b14bf056d094ba",
-    "packages": "sha256-674576be29533edd00baf5603cb8629f5f15a19e32d13e53428c8369847f9fdc",
+    "packages": "sha256-c4eb666870279266478fa76f90375078b7f229e487eb4f19982513ca230458d6",
     "searchTools": "sha256-803683b927b1896d1b4259520930c401825f97740b3ea9e2bc6e1dcce49e4f34"
   },
   "updates": {
@@ -2164,7 +2164,7 @@
       "integrity": "sha512-SfUKD8VbYdgOq9tBvEgO2BvY8aoN8HG242RSm4gMl5/nhOiid35UJKDCyC/WMQ0Q+FuFgknlNkF3XtDDZsd4WA==",
       "tree": "sha256-2159a79ddb2fc0c265966d2fbb8a43affe8a5a8a0052aca83e3bf4ee2f461b4d",
       "files": 1249,
-      "lockfileSha256": "62b7420fd530569bf814dc9517b70094e8bebb8449f4278a7a52b63820cbc318",
+      "lockfileSha256": "0541430fed6ac465cd23fa2b6c8df4646da91897dae3e2edfe245f2222d3052d",
       "resources": [
         {
           "kind": "extensions",
