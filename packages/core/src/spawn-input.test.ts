@@ -65,8 +65,15 @@ describe("an interrupted spawnSyncFileInput", () => {
       vi.stubEnv("TMPDIR", root);
       vi.stubEnv("TEMP", root);
       vi.stubEnv("TMP", root);
-      expect(reclaimOsTemporaries().failed).toEqual([]);
-      expect(existsSync(join(root, left[0] as string))).toBe(false);
+      // On Windows the dying child can hold the input open a moment longer;
+      // a directory the sweep cannot remove stays for the next one.
+      await vi.waitFor(
+        () => {
+          reclaimOsTemporaries();
+          expect(existsSync(join(root, left[0] as string))).toBe(false);
+        },
+        { timeout: 20_000, interval: 250 },
+      );
     },
     60_000,
   );
