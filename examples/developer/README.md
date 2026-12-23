@@ -78,7 +78,7 @@ The decisions come from the permission provider, configured by the file the mani
 | Other languages | `cargo`, `go`, `java`, `mvn`, `gradle`, `dotnet`, `ruby`, `bundle`, `php`, `composer`, `swift`, `flutter`, `dart`, `make`, `cmake`, `gcc`, `clang`, and similar |
 | Containers | `docker ps`, `build`, `compose`, `exec`, `run`, `logs`, `inspect`, `pull`, and the like |
 | MCP | `get_*`, `list_*`, `search_*`, `read_*`, `find_*`, `describe_*`, `fetch_*`, `query*`, and similar read-style tools, and the MCP status tools |
-| Everything else the packages add | `web_search`, `web_fetch`, `todo`, `question`, `memory`, `subagent`, pi-lens tools, `bg_*`, and `browser_*` except the five below |
+| Everything else the packages add | `web_search`, `web_fetch`, `todo`, `question`, `memory`, `subagent`, pi-lens tools, `bg_*`, and `browser_*` except the six below |
 
 ### Asks
 
@@ -181,8 +181,9 @@ Pi renames a command two packages register: pi-code's `/tasks` and the backgroun
 
 ## The browser
 
-`pi-browser-use` starts `chrome-devtools-mcp` and a headless Chrome at the start of a session and registers the `browser_*` tools. The six that act with a logged-in profile or run script ask ([asks](#asks)); the profile's own browser files are denied to the agent.
+`pi-browser-use` starts `chrome-devtools-mcp` and a headless Chrome at the start of a session and registers the `browser_*` tools. Six of them ask ([asks](#asks)): those for switching mode, setup, signing in again, uploading a file, evaluating a script, and setting logpoints. The profile's own browser files are denied to the agent.
 
+- A prompt is a confirmation step, not a security boundary, and script also runs through tools that do not ask: `browser_navigate_page` with `initScript` or a `javascript:` URL, and `browser_new_page` with a `javascript:` URL (which runs although the call reports an error). The permission provider matches a package's tool by name only, so it cannot ask for just those calls. To ask before the agent opens a URL, add `browser_navigate_page: ask` and `browser_new_page: ask` to the permission configuration.
 - Its profile (`~/.pi/browser-profile`) and its settings are under `~/.pi`, not under DevCode's state: it ignores `PISHIP_STATE_HOME`. `purge` does not remove them, and the example's rules deny the agent that profile because it holds logged-in sessions.
 - It reads a project's `.pi/settings.json`, including `executablePath`, when the project is trusted. A repository that sets `executablePath` there makes the browser tools start a different program. A write by the agent to `.pi/settings.json` asks (above); a file the repository already ships is read as it is.
 - `chrome-devtools-mcp` checks for a newer release when it starts, and no environment variable in this profile switches that off.

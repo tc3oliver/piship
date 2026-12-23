@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -70,7 +69,8 @@ describe("an interrupted spawnSyncFileInput", () => {
       await vi.waitFor(
         () => {
           reclaimOsTemporaries();
-          expect(existsSync(join(root, left[0] as string))).toBe(false);
+          // Empty, so a directory renamed for removal and left behind fails too.
+          expect(readdirSync(root)).toEqual([]);
         },
         { timeout: 20_000, interval: 250 },
       );
