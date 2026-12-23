@@ -11,11 +11,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { workspacePackages } from "../runtime-dependencies.js";
+import type { CommandResult } from "./metadata.js";
 import {
   excerpt,
   npmRegistrySettings,
   withWorkspaceManifests,
 } from "./scans.js";
+
+/** Set to answer the next npm calls without running npm. */
+const npm = vi.hoisted(() => ({ result: undefined as unknown }));
+vi.mock("./shared.js", async (original) => {
+  const actual = await original<typeof import("./shared.js")>();
+  return {
+    ...actual,
+    runCommand: (...args: Parameters<typeof actual.runCommand>) =>
+      npm.result
+        ? Promise.resolve(npm.result as CommandResult)
+        : actual.runCommand(...args),
+  };
+});
 
 const roots: string[] = [];
 afterEach(() => {
@@ -135,6 +149,59 @@ describe("credentials in npm's words", () => {
 });
 
 describe("npmRegistrySettings", () => {
+  afterEach(() => {
+    npm.result = undefined;
+  });
+
+  const listing = (...lines: string[]): CommandResult => ({
+    status: 0,
+    stdout: ['registry = "https://mirror.example/"', ...lines].join("\n"),
+    stderr: "",
+  });
+
+  it.each(['@***:registry = "https://a.example/"', 'scope = "@***"'])(
+    "cannot say when registry settings cannot be read %#",
+    async (line) => {
+      npm.result = listing(line);
+      expect(await npmRegistrySettings(".")).toBeUndefined();
+    },
+  );
+
+  it("marks a listing that npm did not finish as worth running again", async () => {
+    npm.result = { status: null, stdout: "", stderr: "timed out after 300 s" };
+    await expect(npmRegistrySettings(".")).rejects.toMatchObject({
+      code: "UPDATE_FAILED",
+      message: expect.stringContaining("timed out after 300 s"),
+      retryable: true,
+    });
+  });
+
+  it.each(["json=true", "workspaces=true"])(
+    "lists the settings of real npm with %s",
+    async (line) => {
+      const root = mkdtempSync(join(tmpdir(), "piship-npm-config-"));
+      roots.push(root);
+      writeFileSync(join(root, "package.json"), '{"name":"app"}');
+      writeFileSync(
+        join(root, "npmrc"),
+        `registry=https://mirror.example/\n${line}\n`,
+      );
+      writeFileSync(join(root, "globalrc"), "");
+      vi.stubEnv("npm_config_userconfig", join(root, "npmrc"));
+      vi.stubEnv("npm_config_globalconfig", join(root, "globalrc"));
+      for (const name of ["registry", "json", "workspaces"])
+        vi.stubEnv(`npm_config_${name}`, undefined);
+      try {
+        expect(await npmRegistrySettings(root)).toMatchObject({
+          registry: "https://mirror.example",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+    60_000,
+  );
+
   it("reads each registry's origin from real npm, without credentials", async () => {
     const root = mkdtempSync(join(tmpdir(), "piship-npm-config-"));
     const uuid = "12345678-1234-1234-1234-123456789abc";

@@ -235,17 +235,30 @@ function runNpm(command: string, cwd: string): Promise<CommandResult> {
 /**
  * The settings that decide which registry npm asks for a package, as npm
  * resolves them in `directory`. Registry URLs are cut to their origin, so no
- * credential leaves this function. `undefined` when npm cannot say.
+ * credential leaves this function. `undefined` when they cannot be read;
+ * throws when npm does not finish, which running again may fix.
  */
 export async function npmRegistrySettings(
   directory: string,
 ): Promise<Readonly<Record<string, string>> | undefined> {
-  const listing = await runNpm("config list --long", directory);
+  // The flags override `.npmrc`: `json` changes the format read below, and
+  // `workspaces` makes `npm config` refuse to run.
+  const listing = await runNpm(
+    "config list --long --json=false --workspaces=false",
+    directory,
+  );
+  if (listing.status === null)
+    throw unreadable(
+      `(npm config list gave no exit code): ${excerpt(listing.stderr)}`,
+      true,
+      "Check that `npm config list` finishes where the release runs, then run the release again",
+    );
   if (listing.status !== 0) return undefined;
   const settings: Record<string, string> = {};
   for (const line of listing.stdout.split(/\r?\n/)) {
     // What follows is for `npm publish` only.
     if (line.startsWith('; "publishConfig"')) break;
+    if (/^(?:@\S*\*\*\*|scope = .*\*\*\*)/.test(line)) return undefined;
     const [, key, quoted] =
       /^(@[^\s=]+:registry|registry|scope|replace-registry-host) = (".*")$/.exec(
         line,
@@ -456,7 +469,7 @@ export function evaluateSignatures(
         false,
         objection.official
           ? "Running it again will not help: check which registry npm uses for each scope (`npm config list`), and any proxy or mirror in front of it"
-          : "Check `npm config list` and the payload's package lock where the release runs, then run the release again",
+          : "Check `npm config list` and the payload's package lock where the release runs, fix what stops them being read, then run the release again",
       );
     return {
       tool: SIGNATURE_TOOL,
