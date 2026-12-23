@@ -35,11 +35,7 @@ export type IdentityConfig =
   | { readonly mode: "adapter"; readonly adapter: string };
 
 export type CredentialProviderName =
-  | "http-broker"
-  | "local-secret"
-  | "pi-native"
-  | "none"
-  | "adapter";
+  "http-broker" | "local-secret" | "pi-native" | "none" | "adapter";
 
 export interface CredentialConfig {
   readonly provider: CredentialProviderName;
