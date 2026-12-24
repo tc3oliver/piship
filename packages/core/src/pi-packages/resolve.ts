@@ -666,6 +666,172 @@ function checkNpmVersion(
     );
 }
 
+/** Locked packages in a message: name, version, and download location. */
+function named(
+  items: readonly Pick<PackageDependency, "name" | "version" | "resolved">[],
+): string {
+  const names = [
+    ...new Set(
+      items.map((item) => `${item.name}@${item.version} (${item.resolved})`),
+    ),
+  ];
+  const shown = names.slice(0, 5).join(", ");
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
+
+/**
+ * Require the integrity the registry gives now for every name and version in
+ * a stored npm lockfile, and for the package `recorded` in piship.lock. npm
+ * never asks about a version its lockfile already holds, so an empty project
+ * lists each one under an alias and npm resolves them in one call, from the
+ * registries, mirrors, and credentials it is configured with. Anything the
+ * registry does not confirm stops the lock. Only the integrity is compared:
+ * a mirror's download locations differ, and the integrity decides the bytes.
+ */
+export function checkRegistryIntegrity(
+  declaration: DeclaredPackage,
+  context: PackageContext,
+  lockfilePath: string,
+  recorded?: LockedPiPackage,
+): void {
+  const { id } = declaration;
+  const lockfile = readJson<NpmLockfile>(
+    id,
+    lockfilePath,
+    "the stored npm lockfile",
+  );
+  // --legacy-peer-deps locks no peer, so an entry marked as one is checked too.
+  const packages =
+    lockfile.packages &&
+    Object.fromEntries(
+      Object.entries(lockfile.packages).map(
+        ([path, { peer: _peer, ...entry }]) => [path, entry],
+      ),
+    );
+  const items: Omit<PackageDependency, "path">[] = checkLockfileClosure(
+    id,
+    {
+      lockfileVersion: lockfile.lockfileVersion,
+      ...(packages && { packages }),
+    },
+    context.trust,
+  );
+  if (declaration.source === "npm" && recorded?.integrity)
+    items.push({
+      name: declaration.package,
+      version: recorded.version ?? "",
+      integrity: recorded.integrity,
+      resolved: canonicalSourceUrl(
+        id,
+        "url in piship.lock",
+        recorded.url ?? "",
+      ),
+    });
+  if (!items.length) return;
+  const run = context.run ?? runCommand;
+  const aliases = new Map<string, string>();
+  for (const { name, version } of items) {
+    const spec = `npm:${name}@${version}`;
+    if (!aliases.has(spec)) aliases.set(spec, `locked-${aliases.size}`);
+  }
+  const work = workDirectory(context);
+  let answers: NpmLockfile["packages"];
+  try {
+    const git = refusingGit(work);
+    const env = environment(context, git);
+    checkNpmVersion(run, id, work, env);
+    writeFileSync(
+      join(work, "package.json"),
+      JSON.stringify({
+        private: true,
+        // Optional, because npm refuses another platform's package otherwise.
+        optionalDependencies: Object.fromEntries(
+          [...aliases].map(([spec, alias]) => [alias, spec]),
+        ),
+        // Their own dependencies stay at the locked versions too.
+        overrides: Object.fromEntries(
+          items.map(({ name, version }) => [`${name}@${version}`, version]),
+        ),
+      }),
+    );
+    // The check starts from an empty npm cache.
+    const flags = [
+      `--cache=${join(work, "npm-cache")}`,
+      // Its logs would be in that cache, which is gone when a message names them.
+      "--logs-max=0",
+      ...npmArgs(declaration, git),
+    ];
+    mustRun(
+      run,
+      id,
+      "npm",
+      [
+        "install",
+        "--package-lock-only",
+        "--save",
+        "--lockfile-version=3",
+        // A release-age setting would hide a locked version newer than it.
+        "--before=null",
+        ...NPM_FLAGS,
+        ...flags,
+      ],
+      { cwd: work, env },
+    );
+    answers = readJson<NpmLockfile>(
+      id,
+      join(work, "package-lock.json"),
+      "npm's answer about the locked versions",
+    ).packages;
+    const missing = items.filter((item) => !answerFor(item)?.integrity);
+    if (missing[0]) {
+      // npm leaves out what it could not resolve without saying why: ask once
+      // more, so that a refused login or an unreachable registry is named.
+      const { name, version } = missing[0];
+      const view = run(
+        "npm",
+        [
+          "view",
+          `${name}@${version}`,
+          "version",
+          "--json",
+          "--before=null",
+          "--fetch-retries=0",
+          ...flags,
+        ],
+        { cwd: work, env },
+      );
+      if (view.status !== 0 && !/\bE404\b|\bETARGET\b/.test(view.stderr))
+        mustRun(() => view, id, "npm", ["view"], { cwd: work });
+      throw packageError(
+        "UPDATE_FAILED",
+        id,
+        `the registry did not return an integrity for ${named(missing)}, so the stored npm lockfile cannot be checked`,
+        `Check that the registry offers the version and that the credentials in your npm configuration can read it, then run ${pishipCommand()} lock again. If the version was removed from the registry, declare one it offers, or for a dependency delete ${storedLockfile(id)} to resolve the package again, and review the new versions`,
+      );
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  function answerFor(item: { name: string; version: string }) {
+    const alias = aliases.get(`npm:${item.name}@${item.version}`);
+    const answer = answers?.[`node_modules/${alias}`];
+    return answer?.version === item.version ? answer : undefined;
+  }
+  const changed = items.filter(
+    (item) => answerFor(item)?.integrity !== item.integrity,
+  );
+  if (changed.length)
+    throw packageError(
+      "INTEGRITY_FAILED",
+      id,
+      `the locked integrity differs from the registry's for ${named(changed)}`,
+      `Do not build from this lock. Compare ${storedLockfile(id)} and piship.lock with a version you reviewed and restore them, or delete ${storedLockfile(id)} to resolve the package again, then run ${pishipCommand()} lock and review the changes`,
+    );
+}
+
+const storedLockfile = (id: string) =>
+  `piship.lock.d/packages/${id}/package-lock.json`;
+
 interface Pin {
   readonly locked: LockedPiPackage;
   readonly lockfile: string;
@@ -779,6 +945,9 @@ function materialize(
   const lockfile = readFileSync(lockfilePath, "utf8");
   const parsed = JSON.parse(lockfile) as NpmLockfile;
   const closure = checkLockfileClosure(id, parsed, context.trust);
+  // What came from the stored lockfile was not asked of the registry.
+  if (!pin && previousLockfile !== undefined)
+    checkRegistryIntegrity(declaration, context, lockfilePath);
   if (declaration.source === "npm") {
     const entry = parsed.packages?.[`node_modules/${declaration.package}`];
     if (

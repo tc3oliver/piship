@@ -1,9 +1,11 @@
 // `piship lock` with Pi packages, the offline stale-lock check, and the
 // build's vendoring step, against a local package and a git fixture in a
 // local bare repository (reached through git's own insteadOf configuration,
-// so the declared repository stays an https URL). No registry is needed:
-// neither package has dependencies.
+// so the declared repository stays an https URL). Neither package has
+// dependencies; the npm package of the registry check comes from a stub
+// registry on a loopback port, with npm's configuration and cache isolated.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -17,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { readManifest } from "@piship/schema";
 import {
   afterAll,
@@ -26,6 +29,7 @@ import {
   it,
   type TestContext,
 } from "vitest";
+import { selfSignedLoopbackCertificate } from "../../../../tests/helpers/x509.js";
 import {
   changedLocalPackages,
   lockManifest,
@@ -33,6 +37,7 @@ import {
   requireCurrentLock,
   staleInstallScriptWarnings,
 } from "../lock.js";
+import { digest } from "../digest.js";
 import type { DistributionLock } from "../lock-schema.js";
 import { type CommandRunner, runCommand } from "./command.js";
 import { checkCertifiedPackage } from "./gates.js";
@@ -635,4 +640,512 @@ describe("Pi packages in the lock", () => {
       ),
     ).toBe(true);
   }, 120_000);
+});
+
+/**
+ * A stub registry in a worker, which answers while npm runs synchronously. It
+ * posts its port, then takes its state as messages: `hide` and `swap` (name@version
+ * to another integrity), `down`, and `login`. Tarballs are named after the path
+ * prefix the packument was asked under, so `/mirror/` and
+ * `/artifactory/api/npm/npm/` are other registries.
+ */
+const REGISTRY = `
+const { createServer } = require("node:https");
+const { parentPort, workerData } = require("node:worker_threads");
+let state = {};
+let requests = [];
+parentPort.on("message", (value) => {
+  if (value !== "requests") { state = value; requests = []; }
+  parentPort.postMessage(requests);
+});
+const server = createServer(workerData.tls, (request, response) => {
+  requests.push(request.url);
+  const fail = (status) => { response.statusCode = status; response.end("{}"); };
+  if (state.down) return fail(503);
+  if (state.login && request.headers.authorization !== state.login) return fail(401);
+  const [, prefix, path] = /^(\\/mirror|\\/artifactory\\/api\\/npm\\/npm|)\\/([^?]*)/.exec(decodeURIComponent(request.url));
+  const packed = Object.values(workerData.published).find((item) => path.endsWith("/" + item.file));
+  if (packed) return response.end(Buffer.from(packed.bytes));
+  const versions = Object.entries(workerData.published).filter(([spec, item]) =>
+    item.manifest.name === path && !(state.hide ?? []).includes(spec));
+  if (!versions.length) return fail(404);
+  response.setHeader("content-type", "application/json");
+  response.setHeader("cache-control", "public, max-age=0");
+  response.end(JSON.stringify({
+    name: path,
+    "dist-tags": { latest: versions.at(-1)[1].manifest.version },
+    time: Object.fromEntries(versions.map(([, item]) => [item.manifest.version, "2026-12-01T00:00:00.000Z"])),
+    versions: Object.fromEntries(versions.map(([spec, item]) => [item.manifest.version, {
+      ...item.manifest,
+      dist: {
+        tarball: "https://" + request.headers.host + prefix + "/" + path + (prefix.startsWith("/art") ? "/-/" + path + "/" : "/-/") + item.file,
+        integrity: state.swap?.[spec] ?? item.integrity,
+      },
+    }])),
+  }));
+});
+server.listen(0, "127.0.0.1", () => parentPort.postMessage(server.address().port));
+`;
+
+interface Published {
+  readonly manifest: Record<string, unknown>;
+  readonly file: string;
+  readonly bytes: Buffer;
+  readonly integrity: string;
+}
+interface RegistryState {
+  readonly hide?: readonly string[];
+  readonly swap?: Readonly<Record<string, string>>;
+  readonly down?: boolean;
+  readonly login?: string;
+}
+type Entry = Record<string, unknown>;
+
+describe("the registry check of piship lock", () => {
+  const published: Record<string, Published> = {};
+  const NEWER = "dep@1.0.1";
+  let worker: Worker;
+  let registry: string;
+  let npmrc: string;
+  let templateCache = "";
+  const inherited = { ...process.env };
+
+  const ask = async (message: RegistryState | "requests") => {
+    const answer = new Promise<string[]>((resolve) =>
+      worker.once("message", resolve),
+    );
+    worker.postMessage(message);
+    return answer;
+  };
+  /** The registry's state; `dep` 1.0.1 is not published yet unless said so. */
+  const serve = (state: RegistryState = {}) => ask({ hide: [NEWER], ...state });
+  /** npm's configuration for the next command, with its own copy of the first lock's cache. */
+  const configure = (...lines: string[]) => {
+    writeFileSync(npmrc, `registry=${registry}/\n${lines.join("\n")}\n`);
+    const cache = mkdtempSync(join(root, "npm-cache-"));
+    if (templateCache) cpSync(templateCache, cache, { recursive: true });
+    process.env.npm_config_cache = cache;
+  };
+
+  beforeAll(async () => {
+    for (const manifest of [
+      {
+        name: "kit",
+        version: "1.0.0",
+        dependencies: { dep: "^1.0.0", "@scope/part": "1.0.0" },
+        optionalDependencies: { "other-platform": "1.0.0" },
+        pi: { prompts: ["./prompts"] },
+      },
+      { name: "dep", version: "1.0.0" },
+      { name: "dep", version: "1.0.1" },
+      { name: "@scope/part", version: "1.0.0" },
+      { name: "other-platform", version: "1.0.0", os: ["aix"], cpu: ["ppc64"] },
+      { name: "unrelated", version: "1.0.0" },
+    ]) {
+      const spec = `${manifest.name}@${manifest.version}`;
+      const dir = mkdtempSync(join(root, "pack-"));
+      write(join(dir, "package"), {
+        "package.json": JSON.stringify(manifest),
+        "prompts/go.md": `${spec}\n`,
+      });
+      const packed = spawnSync("tar", ["-czf", "out.tgz", "package"], {
+        cwd: dir,
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+      expect(packed.status).toBe(0);
+      const bytes = readFileSync(join(dir, "out.tgz"));
+      published[spec] = {
+        manifest,
+        file: `${manifest.name.split("/").at(-1)}-${manifest.version}.tgz`,
+        bytes,
+        integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
+      };
+    }
+    const tls = selfSignedLoopbackCertificate();
+    worker = new Worker(REGISTRY, {
+      eval: true,
+      workerData: { published, tls: { cert: tls.certificate, key: tls.key } },
+    });
+    const port = await new Promise<number>((resolve) =>
+      worker.once("message", resolve),
+    );
+    registry = `https://127.0.0.1:${port}`;
+    npmrc = join(root, "npmrc");
+    for (const key of Object.keys(process.env))
+      if (/^npm_/i.test(key)) delete process.env[key];
+    writeFileSync(join(root, "registry.pem"), tls.certificate);
+    Object.assign(process.env, {
+      NODE_EXTRA_CA_CERTS: join(root, "registry.pem"),
+      HOME: root,
+      USERPROFILE: root,
+      npm_config_userconfig: npmrc,
+      npm_config_globalconfig: join(root, "npmrc-global"),
+      npm_config_update_notifier: "false",
+      npm_config_fetch_retries: "0",
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await worker?.terminate();
+    for (const key of Object.keys(process.env))
+      if (!(key in inherited)) delete process.env[key];
+    Object.assign(process.env, inherited);
+  });
+
+  // One first lock, copied for each test; a lock holds no absolute path.
+  let template: string | undefined;
+  async function locked(): Promise<string> {
+    configure();
+    await serve();
+    if (!template) {
+      const dir = mkdtempSync(join(root, "distribution-"));
+      write(dir, {
+        "resources/AGENTS.md": "# Reviewer\n",
+        "piship.yaml": `schema: piship/v1
+app: { id: reviewer, name: Reviewer, command: reviewer, version: 1.0.0 }
+deployment: { mode: personal }
+identity: { mode: none }
+credential: { provider: pi-native }
+inference: { provider: pi-native }
+resources:
+  instructions:
+    user: [./resources/AGENTS.md]
+  packages:
+    - { id: kit, source: npm, package: kit, version: 1.0.0, class: user }
+policy:
+  default: allow
+updates: { channel: stable, channels: [stable] }
+release:
+  sources: ["${registry}"]
+`,
+      });
+      lockManifest(join(dir, "piship.yaml"));
+      template = dir;
+      templateCache = process.env.npm_config_cache as string;
+    }
+    const dir = mkdtempSync(join(root, "distribution-"));
+    cpSync(template, dir, { recursive: true });
+    return join(dir, "piship.yaml");
+  }
+
+  const lockfileOf = (manifest: string) =>
+    join(dirname(manifest), PACKAGE_LOCK_DIRECTORY, "kit", "package-lock.json");
+  const versions = (manifest: string) =>
+    Object.fromEntries(
+      Object.entries(
+        (
+          JSON.parse(readFileSync(lockfileOf(manifest), "utf8")) as {
+            packages: Record<string, { version?: string }>;
+          }
+        ).packages,
+      ).map(([path, entry]) => [
+        path.replace("node_modules/", ""),
+        entry.version,
+      ]),
+    );
+  /** Edit the stored npm lockfile, and with `both` make piship.lock agree with it. */
+  function edit(
+    manifest: string,
+    change: (packages: Record<string, Entry>) => void,
+    both: boolean,
+  ): void {
+    const stored = lockfileOf(manifest);
+    const npm = JSON.parse(readFileSync(stored, "utf8"));
+    change(npm.packages);
+    const text = `${JSON.stringify(npm, null, 2)}\n`;
+    writeFileSync(stored, text);
+    if (!both) return;
+    const lock = JSON.parse(JSON.stringify(readLock(manifest)));
+    const [entry] = lock.packages;
+    entry.lockfileSha256 = createHash("sha256").update(text).digest("hex");
+    entry.integrity = npm.packages["node_modules/kit"].integrity;
+    entry.url = npm.packages["node_modules/kit"].resolved;
+    if (lock.digests?.packages) lock.digests.packages = digest(lock.packages);
+    writeFileSync(
+      join(dirname(manifest), "piship.lock"),
+      `${JSON.stringify(lock, null, 2)}\n`,
+    );
+    expect(() => requireCurrentLock(manifest)).not.toThrow();
+  }
+  /** `entry` takes another published tarball: its location and its integrity. */
+  const replace = (entry: Entry | undefined): void => {
+    Object.assign(entry as Entry, {
+      resolved: `${registry}/unrelated/-/unrelated-1.0.0.tgz`,
+      integrity: published["unrelated@1.0.0"]?.integrity,
+    });
+  };
+  /** The stored lockfile's bytes change, so npm resolves the package again. */
+  const touch = (manifest: string) =>
+    writeFileSync(
+      lockfileOf(manifest),
+      `${readFileSync(lockfileOf(manifest), "utf8")}\n`,
+    );
+  /** The error of a lock that must fail and leave piship.lock as it was. */
+  function refused(manifest: string): {
+    code: string;
+    text: string;
+  } {
+    const path = join(dirname(manifest), "piship.lock");
+    const before = readFileSync(path, "utf8");
+    let error:
+      | { code: string; message: string; userAction?: string }
+      | undefined;
+    try {
+      lockManifest(manifest);
+    } catch (caught) {
+      error = caught as typeof error;
+    }
+    expect(error, "piship lock must stop").toBeDefined();
+    expect(readFileSync(path, "utf8")).toBe(before);
+    return {
+      code: error?.code ?? "",
+      text: `${error?.message} ${error?.userAction}`,
+    };
+  }
+
+  for (const [label, spec, path, marks] of [
+    ["a dependency", "dep@1.0.0", "node_modules/dep", {}],
+    ["the package itself", "kit@1.0.0", "node_modules/kit", {}],
+    ["a scoped one", "@scope/part@1.0.0", "node_modules/@scope/part", {}],
+    [
+      "another platform's",
+      "other-platform@1.0.0",
+      "node_modules/other-platform",
+      {},
+    ],
+    ["one marked peer", "dep@1.0.0", "node_modules/dep", { peer: true }],
+    ["one marked bundled", "dep@1.0.0", "node_modules/dep", { inBundle: true }],
+  ] as const)
+    it(`stops on an integrity the registry does not give: ${label}`, async (context) => {
+      requireNpm11(context);
+      // Alone, it is resolved again; with piship.lock agreeing, it is kept.
+      for (const both of label.startsWith("a dep") || label.startsWith("the")
+        ? [false, true]
+        : [true]) {
+        const manifest = await locked();
+        edit(
+          manifest,
+          (packages) => {
+            replace(packages[path]);
+            Object.assign(packages[path] as Entry, marks);
+          },
+          both,
+        );
+        const { code, text } = refused(manifest);
+        expect(code).toBe("INTEGRITY_FAILED");
+        expect(text).toContain(
+          `${spec} (${registry}/unrelated/-/unrelated-1.0.0.tgz)`,
+        );
+        expect(text).toContain("piship.lock.d/packages/kit/package-lock.json");
+      }
+    }, 120_000);
+
+  it("checks a nested copy, several hashes in one integrity, and the integrity in piship.lock", async (context) => {
+    requireNpm11(context);
+    const nested = await locked();
+    edit(
+      nested,
+      (packages) => {
+        const path = "node_modules/kit/node_modules/dep";
+        packages[path] = { ...packages["node_modules/dep"] };
+        replace(packages[path]);
+      },
+      true,
+    );
+    expect(refused(nested).code).toBe("INTEGRITY_FAILED");
+
+    const hashes = await locked();
+    edit(
+      hashes,
+      (packages) => {
+        const dep = packages["node_modules/dep"] as Entry;
+        dep.integrity = `${dep.integrity} ${published["unrelated@1.0.0"]?.integrity}`;
+      },
+      true,
+    );
+    expect(refused(hashes).code).toBe("INTEGRITY_FAILED");
+
+    const recorded = await locked();
+    const path = join(dirname(recorded), "piship.lock");
+    const lock = JSON.parse(readFileSync(path, "utf8"));
+    lock.packages[0].integrity = published["unrelated@1.0.0"]?.integrity;
+    if (lock.digests?.packages) lock.digests.packages = digest(lock.packages);
+    writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`);
+    const { code, text } = refused(recorded);
+    expect(code).toBe("INTEGRITY_FAILED");
+    expect(text).toContain("kit@1.0.0");
+
+    // A stored lockfile that lists no packages confirms nothing.
+    const empty = await locked();
+    const stored = JSON.parse(readFileSync(lockfileOf(empty), "utf8"));
+    delete stored.packages;
+    writeFileSync(lockfileOf(empty), JSON.stringify(stored));
+    const emptied = JSON.parse(JSON.stringify(readLock(empty)));
+    emptied.packages[0].lockfileSha256 = createHash("sha256")
+      .update(readFileSync(lockfileOf(empty)))
+      .digest("hex");
+    if (emptied.digests?.packages)
+      emptied.digests.packages = digest(emptied.packages);
+    writeFileSync(
+      join(dirname(empty), "piship.lock"),
+      `${JSON.stringify(emptied, null, 2)}\n`,
+    );
+    expect(refused(empty).code).toBe("LOCK_INVALID");
+  }, 120_000);
+
+  it("keeps every version when the registry offers a newer one", async (context) => {
+    requireNpm11(context);
+    const manifest = await locked();
+    const before = versions(manifest);
+    expect(before).toMatchObject({ dep: "1.0.0" });
+    await serve({ hide: [] });
+    // Unchanged: the recorded packages are kept, and checked.
+    lockManifest(manifest);
+    expect(versions(manifest)).toEqual(before);
+    expect(await ask("requests")).toContain("/dep");
+    await serve({ hide: [] });
+    touch(manifest);
+    lockManifest(manifest);
+    expect(versions(manifest)).toEqual(before);
+    expect(await ask("requests")).toContain("/dep");
+  }, 120_000);
+
+  it("asks nothing of the registry when dev and test relock", async (context) => {
+    requireNpm11(context);
+    const manifest = await locked();
+    await serve({ down: true });
+    expect(() => requireCurrentLock(manifest)).not.toThrow();
+    // What dev and test run for a manifest edit that changes no package.
+    writeFileSync(
+      manifest,
+      readFileSync(manifest, "utf8").replace("name: Reviewer", "name: Critic"),
+    );
+    expect(relockKeepingPackages(manifest)).toBeDefined();
+    expect(() => requireCurrentLock(manifest)).not.toThrow();
+    expect(await ask("requests")).toEqual([]);
+  }, 120_000);
+
+  it("accepts another download location for the same integrity, and npm's own settings", async (context) => {
+    requireNpm11(context);
+    const login = "Bearer stub-token";
+    const host = registry.replace("https:", "");
+    for (const [state, ...lines] of [
+      [{}, `registry=${registry}/mirror/`],
+      [{}, `registry=${registry}/artifactory/api/npm/npm/`],
+      [{}, `@scope:registry=${registry}/mirror/`],
+      [{ login }, `${host}/:_authToken=stub-token`],
+    ] as [RegistryState, ...string[]][]) {
+      const manifest = await locked();
+      const before = readFileSync(join(dirname(manifest), "piship.lock"));
+      configure(...lines);
+      await serve(state);
+      expect(() => lockManifest(manifest), lines.join()).not.toThrow();
+      expect(
+        readFileSync(join(dirname(manifest), "piship.lock")),
+        lines.join(),
+      ).toEqual(before);
+      expect(await ask("requests"), lines.join()).toContain(
+        lines[0]?.startsWith("registry=")
+          ? `${new URL(lines[0].slice("registry=".length)).pathname}dep`
+          : "/dep",
+      );
+    }
+    // npm's own settings, for kept packages and for those resolved again.
+    for (const settings of [
+      ["before=2026-01-01", "optional=false", "prefer-offline=true"],
+      [
+        "min-release-age=9999",
+        "omit=optional",
+        "save=false",
+        "cache-min=99999",
+      ],
+    ])
+      for (const from of ["npmrc", "environment"])
+        for (const kept of [true, false]) {
+          const label = `${settings}, ${from}, ${kept ? "kept" : "resolved again"}`;
+          const manifest = await locked();
+          const path = join(dirname(manifest), "piship.lock");
+          const before = [readFileSync(path, "utf8"), versions(manifest)];
+          if (!kept) touch(manifest);
+          configure(...(from === "npmrc" ? settings : []));
+          const variables = settings.map((setting) => {
+            const [key = "", value] = setting.split("=");
+            return [`npm_config_${key.replaceAll("-", "_")}`, value] as const;
+          });
+          if (from === "environment")
+            Object.assign(process.env, Object.fromEntries(variables));
+          await serve();
+          try {
+            expect(() => lockManifest(manifest), label).not.toThrow();
+          } finally {
+            for (const [variable] of variables) delete process.env[variable];
+          }
+          expect(versions(manifest), label).toEqual(before[1]);
+          if (kept) expect(readFileSync(path, "utf8"), label).toBe(before[0]);
+          expect(await ask("requests"), label).toContain("/dep");
+        }
+    // The other way: locked through a mirror, checked on the plain registry.
+    const manifest = await locked();
+    edit(
+      manifest,
+      (packages) => {
+        for (const entry of Object.values(packages))
+          if (typeof entry.resolved === "string")
+            entry.resolved = entry.resolved.replace(
+              registry,
+              `${registry}/mirror`,
+            );
+      },
+      true,
+    );
+    expect(() => lockManifest(manifest)).not.toThrow();
+    expect(await ask("requests")).toContain("/dep");
+  }, 120_000);
+
+  it("stops, saying what to do and without credentials, when the registry does not confirm a version", async (context) => {
+    requireNpm11(context);
+    const secret = "s3cret-value";
+    const host = registry.replace("https://", "");
+    for (const kept of [true, false])
+      for (const [label, state, line, expected] of (
+        [
+          [
+            "removed version",
+            { hide: ["dep@1.0.0"] },
+            "",
+            /dep@1\.0\.0 \(.*If the version was removed from the registry/s,
+          ],
+          ["no login", { login: "Bearer other" }, "", /E401.*credentials/s],
+          [
+            "refused login",
+            { login: "Bearer other" },
+            `//${host}/:_authToken=${secret}`,
+            /E401.*credentials/s,
+          ],
+          ["registry error", { down: true }, "", /E503/],
+          ["npm offline", {}, "offline=true", /ENOTCACHED/],
+          [
+            "unreachable",
+            {},
+            `registry=http://user:${secret}@127.0.0.1:1/`,
+            /ECONNREFUSED.*registry access/s,
+          ],
+          [
+            "unreachable, token in the query",
+            {},
+            `registry=http://127.0.0.1:1/?token=${secret}`,
+            /ECONNREFUSED.*registry access/s,
+          ],
+        ] as [string, RegistryState, string, RegExp][]
+      ).filter(([label]) => kept || /^removed|offline$|query$/.test(label))) {
+        const manifest = await locked();
+        if (!kept) touch(manifest);
+        configure(line);
+        await serve(state);
+        const { code, text } = refused(manifest);
+        expect(code, label).toBe("UPDATE_FAILED");
+        expect(text, label).toMatch(expected);
+        expect(text, label).not.toContain(secret);
+      }
+  }, 180_000);
 });

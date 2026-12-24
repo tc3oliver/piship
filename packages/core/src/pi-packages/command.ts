@@ -2,6 +2,7 @@
 // from npm / git configuration in the environment; PiShip passes none.
 import { spawnSync } from "node:child_process";
 import { supervisedNpm } from "../npm-process.js";
+import { withoutCredentials } from "../release/scans.js";
 import { windowsNpmInvocation } from "../windows-npm.js";
 import { packageError } from "./refs.js";
 
@@ -52,7 +53,8 @@ export const runCommand: CommandRunner = (command, args, options) => {
 };
 
 /**
- * Run and require exit 0; the failure names the package and npm/git's first lines.
+ * Run and require exit 0; the failure names the package and npm/git's first
+ * lines, without credentials.
  * `explain` recognizes a manifest mistake (a wrong name or version) and reports it as CONFIG_INVALID.
  */
 export function mustRun(
@@ -78,7 +80,9 @@ export function mustRun(
         ? "INTEGRITY_FAILED"
         : "UPDATE_FAILED",
       id,
-      `${command} ${subcommand ?? args[0] ?? ""} failed: ${result.stderr
+      `${command} ${subcommand ?? args[0] ?? ""} failed: ${withoutCredentials(
+        result.stderr,
+      )
         .trim()
         .split("\n")
         // npm's JavaScript stack says nothing about the cause.

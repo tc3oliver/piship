@@ -27,6 +27,7 @@ import {
 import type { CommandRunner } from "./command.js";
 import { checkLocalDeclaration, packageError } from "./refs.js";
 import {
+  checkRegistryIntegrity,
   copyLocalPackage,
   type PackageContext,
   packageTreeDigest,
@@ -149,6 +150,25 @@ export function lockPiPackages(
     writeFileSync(files.lockfile, resolved.lockfile);
     return resolved.locked;
   });
+}
+
+/**
+ * `piship lock` keeping the recorded packages: their stored npm lockfiles and
+ * recorded integrity still match what the registry gives for each version.
+ */
+export function checkRecordedPiPackages(
+  manifest: Manifest,
+  base: string,
+): void {
+  const recorded = readLockPackages(base);
+  const context = packageContext(manifest, base);
+  for (const declaration of declaredPackages(manifest))
+    checkRegistryIntegrity(
+      declaration,
+      context,
+      packageLockFiles(base, declaration.id).lockfile,
+      recorded.find((item) => item.id === declaration.id),
+    );
 }
 
 function readLockPackages(base: string): readonly LockedPiPackage[] {

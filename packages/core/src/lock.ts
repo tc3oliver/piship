@@ -35,6 +35,7 @@ import {
 } from "./lock-schema.js";
 import { PI_PACKAGE_VENDOR_DIRECTORY } from "./pi-packages/gates.js";
 import {
+  checkRecordedPiPackages,
   currentPiPackages,
   declaredPackages,
   lockPiPackages,
@@ -261,7 +262,13 @@ function checkLockOwner(manifestPath: string): void {
 export function lockManifest(manifestPath: string): string {
   checkLockOwner(manifestPath);
   if (recordedPackagesReusable(manifestPath)) {
-    const kept = relockKeepingPackages(manifestPath);
+    // Only here: the relock of `dev` and `test` stays offline.
+    const kept = relockKeepingPackages(manifestPath, () =>
+      checkRecordedPiPackages(
+        readManifest(manifestPath),
+        dirname(resolve(manifestPath)),
+      ),
+    );
     if (kept) return kept;
   }
   const lock = resolveLock(manifestPath, { packages: "resolve" });
@@ -321,10 +328,12 @@ export function staleInstallScriptWarnings(
  * the stored npm lockfiles, and local package trees are all as the lock
  * recorded them, so the recorded packages are kept. Returns the lock path,
  * or undefined, writing nothing, when any of those changed or an older
- * PiShip wrote the lock.
+ * PiShip wrote the lock. `check` runs before the lock is written and stops
+ * it by throwing.
  */
 export function relockKeepingPackages(
   manifestPath: string,
+  check?: () => void,
 ): string | undefined {
   checkLockOwner(manifestPath);
   const path = join(dirname(resolve(manifestPath)), "piship.lock");
@@ -348,6 +357,7 @@ export function relockKeepingPackages(
       item.digests?.packages ?? null,
     ]);
   if (inputs(recorded) !== inputs(lock)) return undefined;
+  check?.();
   writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`);
   return path;
 }

@@ -31,7 +31,7 @@ const SEVERITY_ORDER = ["info", "low", "moderate", "high", "critical"];
  * shapes PiShip redacts everywhere. The input is as long as npm makes it, so
  * each pattern must stay linear: none may rescan a run from inside it.
  */
-const withoutCredentials = (text: string) =>
+export const withoutCredentials = (text: string) =>
   redact(
     text
       .replace(/:\/\/[^\s/?#"']*@/g, "://[REDACTED]@")
