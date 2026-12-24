@@ -122,7 +122,8 @@ export interface ReleaseMetadata {
 /**
  * Result of `npm audit signatures` over the installed payload packages.
  * `passed`: no invalid signature or attestation (packages without a registry
- * signature are listed in `missing`). `unavailable`: no registry offered
+ * signature are listed in `missing`); a `reason` then names the packages npm
+ * was not shown to have verified. `unavailable`: no registry offered
  * signing keys or signatures; `reason` says so. Older releases also record it
  * for a check that could not run. Invalid signatures never produce a release.
  */
@@ -137,6 +138,10 @@ export interface SignatureReport {
 export interface SignatureAuditResult extends CommandResult {
   /** npm's registry settings in the payload, registry URLs as origins. */
   readonly registries?: Readonly<Record<string, string>>;
+  /** Packages npm was not shown to have verified, or what kept that unknown. */
+  readonly unverified?:
+    | { readonly packages: readonly string[] }
+    | { readonly unknown: string };
 }
 
 /** Runs the registry signature check in the payload directory. */

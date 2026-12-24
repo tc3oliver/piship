@@ -46,7 +46,7 @@ if (process.env.PISHIP_FAKE_NPM_HANG && (args[0] === "ci" || args[0] === "instal
   require("node:fs").writeFileSync(process.env.PISHIP_FAKE_NPM_HANG, String(child.pid));
   setInterval(() => {}, 1000);
 } else if (args[0] === "audit") {
-  const rest = args.slice(1).filter((arg) => !/^--registry=/.test(arg));
+  const rest = args.slice(1).filter((arg) => !/^--(registry|loglevel|color|heading)=/.test(arg));
   const is = (...want) => rest.length === want.length && want.every((arg, i) => rest[i] === arg);
   if (is("--omit=dev", "--json")) printed(${JSON.stringify(AUDIT_V2)});
   if (is("signatures", "--omit=dev", "--json")) printed(${JSON.stringify(SIGNATURES)});
