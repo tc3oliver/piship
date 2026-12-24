@@ -1322,7 +1322,7 @@ describe("lock-time script execution and shipped modules", () => {
         run: npmAnswering("10.9.2"),
       });
       expect(() => resolvePiPackage(declaration(), ctx)).toThrow(
-        /npm 10 runs a git dependency's prepare despite --ignore-scripts; lock packages with npm 11 or later/,
+        /npm 10 runs a git dependency's prepare despite --ignore-scripts; lock packages with npm 11$/,
       );
       expect(npmCalls(calls)).toEqual([["npm", "--version"]]);
     },

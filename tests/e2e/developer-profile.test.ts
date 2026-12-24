@@ -1017,7 +1017,7 @@ describe.skipIf(windows)(
     }, 600_000);
 
     it("is loaded once policy admits the origin: rules, commands, skills, agents, hooks, CLAUDE.md", async (context) => {
-      const reason = `npm ${NPM_MAJOR} cannot lock Pi packages; piship lock requires npm 11 or later`;
+      const reason = `npm ${NPM_MAJOR} cannot lock Pi packages; piship lock needs npm 11`;
       if (process.env.CI) expect(NPM_MAJOR, reason).toBeGreaterThanOrEqual(11);
       context.skip(NPM_MAJOR < 11, reason);
       // `piship lock` resolves pi-code with `npm view`, and the build installs it.

@@ -661,8 +661,8 @@ function checkNpmVersion(
     throw packageError(
       "POLICY_DENIED",
       id,
-      `npm ${Number.isNaN(major) ? JSON.stringify(version) : major} runs a git dependency's prepare despite --ignore-scripts; lock packages with npm ${MINIMUM_NPM_MAJOR} or later`,
-      `Install npm ${MINIMUM_NPM_MAJOR} or later (npm install -g npm@${MINIMUM_NPM_MAJOR}) and run ${pishipCommand()} lock again`,
+      `npm ${Number.isNaN(major) ? JSON.stringify(version) : major} runs a git dependency's prepare despite --ignore-scripts; lock packages with npm ${MINIMUM_NPM_MAJOR}`,
+      `Install npm ${MINIMUM_NPM_MAJOR} (npm install -g npm@${MINIMUM_NPM_MAJOR}) and run ${pishipCommand()} lock again`,
     );
 }
 

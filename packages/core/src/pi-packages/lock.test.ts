@@ -177,7 +177,7 @@ const NPM_VERSION =
   }).stdout?.trim() ?? "";
 const NPM_MAJOR = Number(/^(\d+)\./.exec(NPM_VERSION)?.[1] ?? 0);
 const NPM_RESOLVES = NPM_MAJOR >= 11;
-const NPM_SKIP = `npm ${NPM_MAJOR} cannot lock Pi packages; piship lock requires npm 11 or later`;
+const NPM_SKIP = `npm ${NPM_MAJOR} cannot lock Pi packages; piship lock needs npm 11`;
 const requireNpm11 = (context: TestContext): void => {
   if (process.env.CI) expect(NPM_MAJOR, NPM_SKIP).toBeGreaterThanOrEqual(11);
   context.skip(!NPM_RESOLVES, NPM_SKIP);

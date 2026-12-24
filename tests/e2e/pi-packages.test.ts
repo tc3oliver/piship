@@ -72,7 +72,7 @@ const NPM_MAJOR = Number(
 
 describe("Pi packages", () => {
   it("a local and a git package are locked, vendored, installed, and loaded per file", (context) => {
-    const reason = `npm ${NPM_MAJOR} cannot lock Pi packages; piship lock requires npm 11 or later`;
+    const reason = `npm ${NPM_MAJOR} cannot lock Pi packages; piship lock needs npm 11`;
     if (process.env.CI) expect(NPM_MAJOR, reason).toBeGreaterThanOrEqual(11);
     context.skip(NPM_MAJOR < 11, reason);
     const temp = mkdtempSync(join(tmpdir(), "piship-e2e-packages-"));
