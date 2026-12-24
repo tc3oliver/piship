@@ -8,6 +8,7 @@ import {
   processAlive,
   processHostToken,
   startupCount,
+  windowsSystemProgram,
 } from "@piship/contracts";
 
 /**
@@ -207,8 +208,10 @@ function lookup(pid: number): string | undefined {
     }
     startupCount("identity_spawns");
     if (process.platform === "win32") {
+      const powershell = windowsSystemProgram("powershell");
+      if (!powershell) return undefined;
       const value = execFileSync(
-        "powershell.exe",
+        powershell,
         [
           "-NoProfile",
           "-NonInteractive",

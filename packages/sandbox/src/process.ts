@@ -8,7 +8,7 @@ import {
   spawnSync,
 } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { redact } from "@piship/contracts";
+import { redact, windowsSystemProgram } from "@piship/contracts";
 import type { WrappedCommand } from "./adapter.js";
 import { stripCredentials } from "./environment.js";
 import { SANDBOX_EXEC } from "./seatbelt.js";
@@ -91,11 +91,15 @@ export function windowsJobError(stderr: string): string {
 function killTree(pid: number, platform: NodeJS.Platform): void {
   if (platform === "win32") {
     try {
-      spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-        timeout: 5000,
-      });
+      const taskkill = windowsSystemProgram("taskkill");
+      if (taskkill)
+        spawnSync(taskkill, ["/pid", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+          timeout: 5000,
+        });
+      // Ending the supervisor closes its Job Object, and with it the tree.
+      else process.kill(pid);
     } catch {
       // best effort
     }

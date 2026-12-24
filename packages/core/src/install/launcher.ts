@@ -10,7 +10,11 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { PiShipError } from "@piship/contracts";
+import {
+  PiShipError,
+  WINDOWS_ROOT_PATTERN,
+  WINDOWS_SYSTEM_PROGRAMS,
+} from "@piship/contracts";
 import { COMMAND_NAME } from "@piship/schema";
 import {
   IMPORT_META_URL,
@@ -21,6 +25,19 @@ import {
 } from "../launcher-source.js";
 import { START_TOLERANCE_MS } from "../process-identity.js";
 import { appDirectory, readInstallReceipt, VERSION_NAME } from "./receipt.js";
+
+/**
+ * The launcher's copy of `windowsSystemProgram("powershell")`: it runs before
+ * it can import anything of PiShip, so it is written from the same pattern and
+ * path, and a test holds the two to the same answers.
+ */
+export const WINDOWS_POWERSHELL_SOURCE = `const windowsPowerShell = (env) => {
+  const root = env.SystemRoot || env.WINDIR;
+  if (!root || !${WINDOWS_ROOT_PATTERN}.test(root) || root.includes("..")) return undefined;
+  let end = root.length;
+  while (root[end - 1] === ${JSON.stringify("\\")} || root[end - 1] === "/") end--;
+  return root.slice(0, end) + ${JSON.stringify(`\\${WINDOWS_SYSTEM_PROGRAMS.powershell}`)};
+};`;
 
 /**
  * The text of `apps/<id>/launch.mjs`, the file the command shim runs: it
@@ -48,6 +65,7 @@ if (timing) timing.notes.installed_launcher = "${LAUNCHER_BUILD_PLACEHOLDER}";
 // outside this directory still fails closed.
 const home = dirname(fileURLToPath(${IMPORT_META_URL}));
 const gatePath = join(home, "..", "..", "receipts", ${JSON.stringify(`.${id}.launch.lock`)});
+${WINDOWS_POWERSHELL_SOURCE}
 // The gate and launching records name this process as a runtime lease and the
 // lifecycle lock do. These helpers mirror @piship/core (process-identity.ts
 // and processHostToken), which the launcher cannot load before it holds the
@@ -64,7 +82,9 @@ const identityOf = (pid) => {
     }
     if (timing) timing.counters.identity_spawns = (timing.counters.identity_spawns ?? 0) + 1;
     if (process.platform === "win32") {
-      const value = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks"], { encoding: "utf8", timeout: 5000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
+      const powershell = windowsPowerShell(process.env);
+      if (!powershell) return null;
+      const value = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks"], { encoding: "utf8", timeout: 5000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
       return /^\\d+$/.test(value) ? value : null;
     }
     const value = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", timeout: 5000, env: { ...process.env, TZ: "UTC0", LC_ALL: "C" }, stdio: ["ignore", "pipe", "ignore"] }).trim();

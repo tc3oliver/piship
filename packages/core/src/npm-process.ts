@@ -5,6 +5,8 @@
 // SIGINT, SIGTERM or SIGHUP, or when the PiShip process that started it is
 // gone. So a hung `npm ci` neither hangs a build for ever nor outlives it.
 
+import { windowsSystemProgram } from "@piship/contracts";
+
 const DEFAULT_MINUTES = 10;
 const MAX_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
 /** The supervisor's exit status when npm ran out of time. */
@@ -33,7 +35,7 @@ export function npmWaitLimitMs(env: NodeJS.ProcessEnv = process.env): number {
 const SUPERVISOR = `
 const { spawn, spawnSync } = require("node:child_process");
 const { writeSync } = require("node:fs");
-const { file, args, minutes, parent } = JSON.parse(process.argv[1]);
+const { file, args, minutes, parent, taskkill } = JSON.parse(process.argv[1]);
 const windows = process.platform === "win32";
 const child = spawn(file, args, {
   stdio: ["inherit", "inherit", "pipe"],
@@ -49,9 +51,11 @@ const finish = (code, message) => {
 };
 const stop = (code, message) => {
   if (child.pid !== undefined) {
-    if (windows)
-      spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
-    else
+    if (windows) {
+      if (taskkill)
+        spawnSync(taskkill, ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
+      else child.kill("SIGKILL");
+    } else
       try { process.kill(-child.pid, "SIGKILL"); } catch {}
   }
   finish(code, message);
@@ -84,6 +88,7 @@ export function supervisedNpm(
         args,
         minutes: npmTimeoutMinutes(),
         parent: process.pid,
+        taskkill: windowsSystemProgram("taskkill"),
       }),
     ],
   };

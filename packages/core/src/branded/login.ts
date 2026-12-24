@@ -12,6 +12,7 @@ import {
   principalId,
   redact,
   sanitizeManagedEnvironment,
+  windowsSystemProgram,
 } from "@piship/contracts";
 import {
   CredentialManager,
@@ -56,14 +57,17 @@ export function browserOpenAllowed(env: NodeJS.ProcessEnv): boolean {
   return env.PISHIP_NO_BROWSER !== "1" && !isRemoteShell(env);
 }
 
-function openBrowser(url: string): void {
+/** Exported for its test. */
+export function openBrowser(url: string): void {
   if (!browserOpenAllowed(process.env)) return;
   try {
+    const rundll32 = windowsSystemProgram("rundll32");
+    if (process.platform === "win32" && !rundll32) return;
     const child =
       process.platform === "darwin"
         ? spawn("open", [url], { stdio: "ignore", detached: true })
         : process.platform === "win32"
-          ? spawn("rundll32", ["url.dll,FileProtocolHandler", url], {
+          ? spawn(rundll32 as string, ["url.dll,FileProtocolHandler", url], {
               stdio: "ignore",
               detached: true,
             })

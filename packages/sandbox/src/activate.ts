@@ -14,6 +14,7 @@ import {
   reclaimTemporaryDirectories,
   redact,
   type TemporaryDirectory,
+  windowsSystemProgram,
 } from "@piship/contracts";
 import type { SandboxAdapter, WrappedCommand } from "./adapter.js";
 import {
@@ -314,7 +315,10 @@ function withNodeReadable(profile: SandboxProfile): SandboxProfile {
 
 function shellFor(platform: NodeJS.Platform): { file: string; flag: string[] } {
   if (platform === "win32")
-    return { file: process.env.ComSpec ?? "cmd.exe", flag: ["/d", "/s", "/c"] };
+    return {
+      file: process.env.ComSpec ?? windowsSystemProgram("cmd") ?? "cmd.exe",
+      flag: ["/d", "/s", "/c"],
+    };
   return {
     file: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
     flag: ["-c"],

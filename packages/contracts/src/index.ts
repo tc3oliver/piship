@@ -13,3 +13,4 @@ export * from "./startup-scope.js";
 export * from "./temporary.js";
 export * from "./terminal.js";
 export * from "./timing.js";
+export * from "./windows-system.js";

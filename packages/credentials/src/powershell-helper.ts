@@ -22,6 +22,7 @@
 // itself and the store fails at once, naming the file store, because the
 // per-request implementation (Add-Type) cannot run there either.
 import { type spawn as nodeSpawn, spawn } from "node:child_process";
+import { windowsSystemProgram } from "@piship/contracts";
 
 /** What a request came back with, as `CommandResult` carries it. */
 export interface HelperReply {
@@ -271,7 +272,7 @@ ${SERVICE_LOOP}`;
 }
 
 export interface PowerShellHelperOptions {
-  /** The program to run; `powershell.exe`, Windows PowerShell 5.1. */
+  /** The program to run; by default the system Windows PowerShell 5.1. */
   readonly command?: string;
   /** Its arguments; by default the script, encoded, with no profile. */
   readonly args?: readonly string[];
@@ -303,7 +304,7 @@ export function createPowerShellHelper(
   options: PowerShellHelperOptions = {},
 ): CredentialHelper {
   const run = options.spawn ?? spawn;
-  const command = options.command ?? "powershell.exe";
+  const command = options.command ?? windowsSystemProgram("powershell");
   const script = options.script ?? helperScript();
   const args = options.args ?? [
     "-NoProfile",
@@ -358,6 +359,12 @@ export function createPowerShellHelper(
 
   const start = (): Promise<Session> => {
     starting ??= new Promise<Session>((resolve, reject) => {
+      if (!command)
+        return reject(
+          new HelperUnavailable(
+            "SystemRoot does not name the Windows directory",
+          ),
+        );
       const child = run(command, [...args], {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,

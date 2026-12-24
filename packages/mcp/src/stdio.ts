@@ -149,15 +149,16 @@ export class StdioTransport implements McpTransport {
     );
     // PATH is not a credential; without it an `npx` server's `#!/usr/bin/env
     // node` shebang cannot find node. Windows' SystemRoot comes from the job helper.
-    const env = runtime.filterEnvironment(
-      source,
-      [
-        ...server.env.allow,
-        "PATH",
-        ...(process.platform === "win32" ? ["PATHEXT"] : []),
-      ],
-      server.env.set,
-    );
+    const windows = process.platform === "win32";
+    const env = {
+      ...runtime.filterEnvironment(
+        source,
+        [...server.env.allow, "PATH", ...(windows ? ["PATHEXT"] : [])],
+        server.env.set,
+      ),
+      // Set, not passed through: PiShip's own process may not have it.
+      ...(windows ? { NoDefaultCurrentDirectoryInExePath: "1" } : {}),
+    };
     const child = runtime.spawn({
       file: command.file,
       args: command.args,

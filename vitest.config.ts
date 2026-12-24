@@ -46,10 +46,12 @@ export default defineConfig({
       // Installs in a test fill a store of this run, not the user's.
       PISHIP_STORE_HOME: testStoreHome,
       // `piship init` bundles fd and rg when GitHub answers, and the `lock`
-      // that follows then downloads them from GitHub. A test never uses the
-      // network, so `init` leaves them out (the probe itself is tested
+      // that follows then downloads them from GitHub. A test must not
+      // depend on it, so `init` leaves them out (the probe itself is tested
       // against local servers, and the test of the bundled template asks for
       // them explicitly).
+      // The pi-code command lookup test does use it, when npm has not cached
+      // a package it installs.
       PISHIP_INIT_PROBE: "unreachable",
       // Reports print check marks, and ASCII ones on the legacy Windows
       // console. Unit tests assert the marks, so they never depend on the

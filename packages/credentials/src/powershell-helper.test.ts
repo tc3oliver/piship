@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type PiShipError, SecretValue } from "@piship/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CommandRunner,
   type CredentialHelper,
@@ -25,7 +25,10 @@ let temp: string;
 beforeEach(() => {
   temp = mkdtempSync(join(tmpdir(), "piship-ps-helper-"));
 });
-afterEach(() => rmSync(temp, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(temp, { recursive: true, force: true });
+});
 
 /**
  * A Node program that answers the helper protocol the way the script does:
@@ -329,8 +332,12 @@ describe("the Windows store with a helper", () => {
   });
 
   it("uses the per-request PowerShell when the helper is unavailable, and says so only through the old errors", async () => {
+    vi.stubEnv("SystemRoot", "C:\\Windows");
     const calls: string[] = [];
-    const run: CommandRunner = (_command, _args, stdin) => {
+    const run: CommandRunner = (command, _args, stdin) => {
+      expect(command).toBe(
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      );
       calls.push((stdin ?? "").split("\n")[0] ?? "");
       return { status: 44, stdout: "", stderr: "" };
     };

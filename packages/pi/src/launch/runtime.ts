@@ -42,6 +42,7 @@ import {
   modelPolicy,
 } from "./governance.js";
 import { piSettings } from "./pi-defaults.js";
+import { installWindowsCommandLookup } from "./windows-commands.js";
 import { sessionProjectTrust } from "./project-trust.js";
 import {
   createModelRuntime,
@@ -528,6 +529,13 @@ async function startRuntime(
       virtual,
     );
     governedRef = governed;
+    // Before the extensions load: pi-code starts its MCP servers from them.
+    await installWindowsCommandLookup({
+      distributionDir: ctx.distributionDir,
+      packages: ctx.metadata.packages ?? [],
+      workspace: cwd,
+      warn: ctx.err,
+    });
     // Discovery uses the built distribution, never the user's cwd or personal ~/.pi.
     const resourceLoader = new DefaultResourceLoader({
       cwd: ctx.distributionDir,

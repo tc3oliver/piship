@@ -1,3 +1,4 @@
+import { WINDOWS_SYSTEM_PROGRAMS, windowsSystemRoot } from "@piship/contracts";
 import { windowsJobHelper } from "./windows-job-helper.js";
 import { JOB_SOURCE } from "./windows-job-source.js";
 
@@ -41,14 +42,12 @@ const SUPERVISOR_SYSTEM_VARIABLES = ["TEMP", "TMP"] as const;
  * would be looked up in the workspace before `PATH`.
  */
 export function systemRoot(host: NodeJS.ProcessEnv): string {
-  const value = host.SystemRoot || host.WINDIR;
-  if (!value || !/^[A-Za-z]:[\\/]/.test(value) || value.includes(".."))
+  const root = windowsSystemRoot(host);
+  if (!root)
     throw new Error(
       "Windows Job Object supervisor needs an absolute SystemRoot or WINDIR",
     );
-  let end = value.length;
-  while (value[end - 1] === "\\" || value[end - 1] === "/") end--;
-  return value.slice(0, end);
+  return root;
 }
 
 type JobTarget = {
@@ -117,7 +116,7 @@ export function windowsJobCommand(
   }
   if (path !== undefined) env.PATH = path;
   return {
-    file: `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+    file: `${root}\\${WINDOWS_SYSTEM_PROGRAMS.powershell}`,
     args: [
       "-NoProfile",
       "-NonInteractive",

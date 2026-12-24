@@ -2,6 +2,7 @@
 // Seatbelt) behind the backend contract. Commands run as local processes in
 // their own process group; wrapping also contains MCP stdio servers.
 import { existsSync } from "node:fs";
+import { windowsSystemProgram } from "@piship/contracts";
 import type { AdapterAvailability, SandboxAdapter } from "./adapter.js";
 import type {
   SandboxBackend,
@@ -33,7 +34,10 @@ const DISPOSE_WAIT_MS = EXEC_GRACE_MS + 1000;
 
 function shellFor(platform: NodeJS.Platform): { file: string; flag: string[] } {
   if (platform === "win32")
-    return { file: process.env.ComSpec ?? "cmd.exe", flag: ["/d", "/s", "/c"] };
+    return {
+      file: process.env.ComSpec ?? windowsSystemProgram("cmd") ?? "cmd.exe",
+      flag: ["/d", "/s", "/c"],
+    };
   return {
     file: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
     flag: ["-c"],

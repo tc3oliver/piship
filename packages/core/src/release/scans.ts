@@ -8,7 +8,7 @@ import {
   rmSync,
 } from "node:fs";
 import { join } from "node:path";
-import { PiShipError, redact } from "@piship/contracts";
+import { PiShipError, redact, windowsSystemProgram } from "@piship/contracts";
 import type { ReleaseManifest } from "@piship/schema";
 import {
   VULNERABILITY_REPORT_SCHEMA,
@@ -370,9 +370,20 @@ function registryFor(
 
 function runNpm(command: string, cwd: string): Promise<CommandResult> {
   const options = { cwd, maxBuffer: 64 * 1024 * 1024, timeout: 300_000 };
-  return process.platform === "win32"
-    ? runCommand("cmd.exe", ["/d", "/s", "/c", `npm ${command}`], options)
-    : runCommand("npm", command.split(" "), options);
+  if (process.platform !== "win32")
+    return runCommand("npm", command.split(" "), options);
+  const cmd = windowsSystemProgram("cmd");
+  return cmd
+    ? runCommand(cmd, ["/d", "/s", "/c", `npm ${command}`], {
+        ...options,
+        // cmd.exe looks `npm` up, else first in the payload directory.
+        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" },
+      })
+    : Promise.resolve({
+        status: null,
+        stdout: "",
+        stderr: "SystemRoot does not name the Windows directory",
+      });
 }
 
 /**

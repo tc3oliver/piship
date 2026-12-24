@@ -9,6 +9,14 @@ import {
   START_TOLERANCE_MS,
 } from "./process-identity.js";
 
+// Only the Windows lookup test below replaces the implementation.
+const execFileSync = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (load) => {
+  const actual = await load<typeof import("node:child_process")>();
+  execFileSync.mockImplementation(actual.execFileSync);
+  return { ...actual, execFileSync };
+});
+
 const saved = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL };
 const children: ReturnType<typeof spawn>[] = [];
 afterEach(() => {
@@ -161,3 +169,24 @@ describe.runIf(process.platform !== "linux")(
     });
   },
 );
+
+it("runs Windows PowerShell by absolute path under SystemRoot", () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    vi.stubEnv("SystemRoot", "D:\\Win\\");
+    execFileSync.mockReturnValueOnce("638000000000000000\r\n");
+    expect(processIdentity(4321)).toBe("638000000000000000");
+    expect(execFileSync.mock.lastCall?.[0]).toBe(
+      "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    );
+    // Without an absolute Windows directory nothing is started.
+    vi.stubEnv("SystemRoot", "Windows");
+    execFileSync.mockClear();
+    expect(processIdentity(4321)).toBeUndefined();
+    expect(execFileSync).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    Object.defineProperty(process, "platform", original as object);
+  }
+});

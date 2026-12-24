@@ -2,7 +2,12 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PiShipError, type SecretStore, SecretValue } from "@piship/contracts";
+import {
+  PiShipError,
+  type SecretStore,
+  SecretValue,
+  windowsSystemProgram,
+} from "@piship/contracts";
 import { writeFileAtomic } from "./atomic.js";
 import { touchHeldLocks } from "./lock-heartbeat.js";
 import {
@@ -497,11 +502,19 @@ export class WindowsCredentialSecretStore implements SecretStore {
   /** One PowerShell per request, compiling its P/Invoke class: seconds each. */
   #invoke(lines: readonly string[]): CommandResult {
     const encoded = Buffer.from(WINDOWS_CREDMAN, "utf16le").toString("base64");
+    const powershell = windowsSystemProgram("powershell");
+    if (!powershell)
+      throw unavailable(
+        this.description,
+        "SystemRoot does not name the Windows directory",
+        undefined,
+        true,
+      );
     return invoke(
       this.run,
       this.description,
       undefined,
-      "powershell.exe",
+      powershell,
       [
         "-NoProfile",
         "-NonInteractive",
@@ -614,7 +627,13 @@ export class RestrictedFileSecretStore implements SecretStore {
         this.description,
         "cannot restrict the secret directory: the current Windows account is unknown (USERNAME is not set)",
       );
-    const result = this.#run("icacls", [
+    const icacls = windowsSystemProgram("icacls");
+    if (!icacls)
+      throw unavailable(
+        this.description,
+        "cannot restrict the secret directory: SystemRoot does not name the Windows directory",
+      );
+    const result = this.#run(icacls, [
       this.directory,
       "/inheritance:r",
       "/grant:r",

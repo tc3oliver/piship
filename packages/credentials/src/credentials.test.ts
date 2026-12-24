@@ -23,7 +23,7 @@ import {
   type RuntimeCredential,
   SecretValue,
 } from "@piship/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The deterministic fixture is plain JavaScript.
 import { startLocalServices } from "../../../examples/demo-company/fixtures/local-services.mjs";
 import {
@@ -58,6 +58,7 @@ let temp: string;
 beforeEach(() => {
   temp = mkdtempSync(join(tmpdir(), "piship-credentials-"));
 });
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => {
   rmSync(temp, { recursive: true, force: true });
 });
@@ -108,6 +109,8 @@ describe("platform secret stores", () => {
   ])(
     "%s never places the secret in process arguments",
     async (_name, create, lookup) => {
+      // The Windows store needs it on a host that is not Windows.
+      vi.stubEnv("SystemRoot", "C:\\Windows");
       const { calls, runner } = recordingRunner({
         // Secret Service parts are found by their `parent`; none exist here.
         "lookup service piship parent": { status: 1 },
@@ -268,6 +271,7 @@ describe("platform secret stores", () => {
     expect(failed[0]?.message).toContain("does not match its reference");
   });
   it("tells a Windows user how to fix an unreadable entry without chmod", async () => {
+    vi.stubEnv("SystemRoot", "C:\\Windows");
     const directory = join(temp, "win-secrets");
     const store = new RestrictedFileSecretStore(directory, {
       platform: "win32",
@@ -3468,6 +3472,8 @@ describe("principal binding and verified deletion", () => {
 describe("Windows file fallback permissions", () => {
   const directory = () => join(temp, "state dir", "secrets");
   const secret = new SecretValue("sk-windows-file-secret");
+  const icacls = "C:\\Windows\\System32\\icacls.exe";
+  beforeEach(() => vi.stubEnv("SystemRoot", "C:\\Windows"));
 
   it("applies an owner-only ACL through icacls before writing", async () => {
     const { calls, runner } = recordingRunner({});
@@ -3480,7 +3486,7 @@ describe("Windows file fallback permissions", () => {
     await store.put("piship:x:inference#2", secret);
     expect(calls).toEqual([
       {
-        command: "icacls",
+        command: icacls,
         args: [
           directory(),
           "/inheritance:r",
@@ -3499,7 +3505,7 @@ describe("Windows file fallback permissions", () => {
 
   it("fails closed when the ACL cannot be applied or the account is unknown", async () => {
     const { runner } = recordingRunner({
-      icacls: { status: 5, stderr: "Access is denied." },
+      [icacls]: { status: 5, stderr: "Access is denied." },
     });
     const store = new RestrictedFileSecretStore(directory(), {
       platform: "win32",
@@ -3547,7 +3553,7 @@ describe("Windows file fallback permissions", () => {
       if (previous === undefined) delete process.env.USERNAME;
       else process.env.USERNAME = previous;
     }
-    expect(calls.map((call) => call.command)).toEqual(["icacls"]);
+    expect(calls.map((call) => call.command)).toEqual([icacls]);
     if (process.platform !== "win32") {
       const posix = recordingRunner({});
       const other = new RestrictedFileSecretStore(join(temp, "posix"), {
