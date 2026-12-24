@@ -50,6 +50,10 @@ resources:
     user: [./resources/AGENTS.md]
   skills:
     user: [./resources/skills]
+  extensions:
+    # Prepares the browser server's update-check cache at load, so the server
+    # does not look for a newer release of itself. See the README.
+    user: [./resources/extensions/browser-update-cache]
   packages:
     # Claude Code compatibility, web search and fetch, plan mode, todo, ask-user,
     # memory, checkpoints and rewind, subagents, goals. It reads ~/.claude and

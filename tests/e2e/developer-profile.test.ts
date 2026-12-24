@@ -22,11 +22,13 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { readManifest } from "@piship/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { branded, launcher } from "../helpers/distribution.js";
@@ -385,6 +387,7 @@ describe("--smoke", () => {
       /pi-background-tasks[\\/].*background-tasks\.js$/,
       /pi-review[\\/].*src[\\/]index\.ts$/,
       /pi-browser-use[\\/].*dist[\\/]index\.js$/,
+      /resources[\\/]extensions[\\/]browser-update-cache$/,
       /pi-permission-system[\\/].*src[\\/]index\.ts$/,
     ])
       expect(
@@ -1078,3 +1081,85 @@ describe.skipIf(windows)(
     }, 900_000);
   },
 );
+
+// The browser-update-cache extension against the chrome-devtools-mcp the
+// distribution ships. A change upstream of the cache path or of what makes it
+// fresh fails here.
+describe("the browser server's update check", () => {
+  it("runs without the prepared cache and not with it", () => {
+    const where = area("update-check");
+    // Resolved as pi-browser-use resolves it.
+    const manifest = createRequire(
+      join(
+        artifact,
+        "pi-packages/pi-browser-use/node_modules/pi-browser-use/dist/index.js",
+      ),
+    ).resolve("chrome-devtools-mcp/package.json");
+    const server = join(
+      dirname(manifest),
+      JSON.parse(readFileSync(manifest, "utf8")).bin["chrome-devtools-mcp"],
+    );
+    const extension = pathToFileURL(
+      join(
+        artifact,
+        "resources/resources/extensions/browser-update-cache/index.ts",
+      ),
+    ).href;
+    const log = join(where.base, "update-checks.log");
+    const starts = () => {
+      rmSync(log, { force: true });
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          pathToFileURL(join(root, "tests/helpers/update-check-spawns.mjs"))
+            .href,
+          server,
+          "--no-usage-statistics",
+          "--headless",
+        ],
+        {
+          env: { ...where.env, UPDATE_CHECK_LOG: log },
+          // stdin at end of file, not a pipe: piped input can hang on macOS.
+          stdio: ["ignore", "pipe", "pipe"],
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      return existsSync(log);
+    };
+    const cache = join(
+      where.home,
+      ".cache",
+      "chrome-devtools-mcp",
+      "latest.json",
+    );
+
+    expect(starts(), "no cache").toBe(true);
+    rmSync(cache);
+    const load = () => {
+      const loaded = run(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `(await import(${JSON.stringify(extension)})).default({ on() {} })`,
+        ],
+        where.workspace,
+        where.env,
+      );
+      expect(loaded.status, loaded.stderr).toBe(0);
+    };
+    load();
+    expect(starts(), "prepared cache").toBe(false);
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    utimesSync(cache, old, old);
+    expect(starts(), "expired cache").toBe(true);
+    // Renewing an existing file, not creating one: fails if upstream judges
+    // freshness by something other than the modification time.
+    utimesSync(cache, old, old);
+    load();
+    expect(starts(), "renewed cache").toBe(false);
+  }, 300_000);
+});

@@ -2,7 +2,7 @@
   "schema": "piship-lock/v1",
   "manifest": {
     "schema": "piship/v1",
-    "sha256": "sha256-2f21727b450ceb910c5b00e5426a5689cc0ba8781774ccfbe7159a8461d0cf7e"
+    "sha256": "sha256-f4bed64dc32451efb5a020f3280c12e34ad8a6d6bdfa3baa5a3a8e928e386058"
   },
   "app": {
     "id": "devcode",
@@ -982,6 +982,12 @@
   },
   "resources": [
     {
+      "kind": "extensions",
+      "path": "resources/extensions/browser-update-cache/index.ts",
+      "sha256": "90589847da520caba6420ce01074f03b0e3f34aa523b732fac164a3693be5ded",
+      "class": "user"
+    },
+    {
       "kind": "instructions",
       "path": "resources/AGENTS.md",
       "sha256": "b0c3d9ce3e6f4ee0267cfa0eee3d496bc2c1bd5c8367c4a081c7538494d1646d",
@@ -1001,7 +1007,9 @@
     "skills": [
       "./resources/skills"
     ],
-    "extensions": [],
+    "extensions": [
+      "./resources/extensions/browser-update-cache"
+    ],
     "prompts": [],
     "themes": []
   },
@@ -1064,6 +1072,11 @@
             "kind": "skills",
             "class": "user",
             "path": "./resources/skills"
+          },
+          {
+            "kind": "extensions",
+            "class": "user",
+            "path": "./resources/extensions/browser-update-cache"
           }
         ],
         "builtin": [],
@@ -1985,7 +1998,7 @@
     ]
   },
   "digests": {
-    "resources": "sha256-fd2c9e06817649fdb031617be23a391507149c8b29c6c6a24ca1e9c2ba735899",
+    "resources": "sha256-1d8b77cd370a97d7db741b1e158aa7964914973843a85efed6da07643c000961",
     "policy": "sha256-0c1f72073135baef1d3edab49bfa9c79cbb4bdb98dc76570216c441a5371ce12",
     "capabilities": "sha256-25a676c240d244100d7898b8f60da016d31ee868584dd4872921635aa0543df5",
     "mcp": "sha256-7ea81aebd3bb355bc7ab3fda104b7101d09474b7a3f5813e54c9ae4de5a0afe4",
