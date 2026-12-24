@@ -82,7 +82,7 @@ export function checkPiVersion(manifest: Manifest): void {
     throw new ManifestError(
       "invalid field",
       "runtime.pi",
-      `Pi ${stated} is not available in this PiShip build. Pinned runtime: ${PI_VERSION}. Remove the runtime.pi line to use the pinned Pi (it follows every PiShip upgrade), or set it to "${PI_VERSION}".`,
+      `Pi ${stated} is not available in this PiShip build. Pinned runtime: ${PI_VERSION}. Set it to "${PI_VERSION}", or, when runtime has no other field, delete the whole runtime block to use the pinned Pi.`,
     );
 }
 

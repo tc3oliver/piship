@@ -1242,7 +1242,7 @@ export function installNext(
 }
 /** What to do about a `runtime.pi` that is not the pinned Pi. */
 function piPinReview(stated: string): string {
-  return `runtime.pi is ${stated} but this PiShip pins Pi ${PI_VERSION}; piship lock and build refuse the manifest until you remove the runtime.pi line (the build then uses the pinned Pi, and the field cannot go stale again) or set it to "${PI_VERSION}" after re-verifying the distribution (docs/compatibility.md, "Upgrading Pi")`;
+  return `runtime.pi is ${stated} but this PiShip pins Pi ${PI_VERSION}; piship lock and build refuse the manifest until you set it to "${PI_VERSION}" after re-verifying the distribution, or, when runtime has no other field, delete the whole runtime block to use the pinned Pi (docs/compatibility.md, "Upgrading Pi")`;
 }
 /** Commands only a built distribution's own command has. */
 const brandedOnlyCommands = [

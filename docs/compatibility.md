@@ -102,7 +102,7 @@ A Pi upgrade is its own change, with its own section on this page, and follows t
 4. Run `npm run test:compatibility` and the unit tier. The compatibility suite asserts each seam individually, so a renamed export or a changed behavior fails there first. A failure is fixed in `packages/pi` with a regression test, or upstream; the pin does not move past a failing seam.
 5. Write the "Upgrade to Pi X" section: matrix, packaging and sibling pin, lock and dependencies, install scripts, API diff, and each behavior change with what a distribution owner or user must do about it.
 6. Run Release qualification on the exact release commit. No release states a Pi version as qualified before that run has passed, and the [status page](status.md) records it.
-7. Distribution owners then remove `runtime.pi` from the manifest (or set it to the new pin, if it states one), add the new version to the `pi` list of each `certified` resource they reviewed, run `piship validate`, `piship lock`, and `piship diff` against the previous lock, and rebuild ([agent setup](agent-setup.md#9-upgrade-an-existing-distribution)).
+7. Distribution owners then set `runtime.pi` to the new pin, or, when `runtime` has no other field, delete the whole `runtime` block, add the new version to the `pi` list of each `certified` resource they reviewed, run `piship validate`, `piship lock`, and `piship diff` against the previous lock, and rebuild ([agent setup](agent-setup.md#9-upgrade-an-existing-distribution)).
 
 ### Upstream seams
 

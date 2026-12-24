@@ -148,7 +148,7 @@ describe("distribution core", () => {
       readFileSync(path, "utf8").replace('"1.11.0"', '"0.9.9"'),
     );
     expect(() => checkPiVersion(readManifest(path))).toThrow(
-      /Pi 0\.9\.9 is not available.*Remove the runtime\.pi line.*set it to "1\.11\.0"/,
+      /Pi 0\.9\.9 is not available.*Set it to "1\.11\.0", or, when runtime has no other field, delete the whole runtime block/,
     );
   });
   it("rejects resource roots and nested symlinks during locking", () => {
