@@ -17,7 +17,6 @@ import { gate } from "../release/shared.js";
 import { checkLockfileClosure, packageError } from "./refs.js";
 import type {
   DeclaredPackage,
-  DeploymentMode,
   LockedPiPackage,
   PackageDependency,
   PackageTrustConfig,
@@ -187,24 +186,21 @@ export interface PackageAuditResult {
   readonly id: string;
   /** When the scan ran; npm exposes no advisory-database timestamp. */
   readonly scannedAt: string;
-  readonly report?: VulnerabilityReport;
-  /** Personal only: why no audit endpoint answered. */
-  readonly warning?: string;
+  readonly report: VulnerabilityReport;
 }
 
 /**
  * `npm audit` against one package lockfile under the release vulnerability
  * policy, using `registry` (the package's, or
- * `release.vulnerabilities.registry`). An unreachable audit endpoint fails a
- * managed release and is a warning for a personal one; a blocking advisory
- * fails both.
+ * `release.vulnerabilities.registry`). The release stops when the scan does
+ * not complete, in a personal and a managed distribution alike, and when it
+ * finds a blocking advisory.
  */
 export async function auditPiPackage(
   id: string,
   files: { readonly manifest: string; readonly lockfile: string },
   policy: ReleaseManifest["vulnerabilities"],
   options: {
-    readonly mode: DeploymentMode;
     readonly registry?: string;
     readonly now?: Date;
     readonly scanner?: (
@@ -219,19 +215,10 @@ export async function auditPiPackage(
   try {
     writeFileSync(join(directory, "package.json"), files.manifest);
     writeFileSync(join(directory, "package-lock.json"), files.lockfile);
-    try {
-      audit = await (options.scanner ?? npmAuditScanner)(
-        directory,
-        options.registry,
-      );
-    } catch (error) {
-      if (options.mode === "managed") throw error;
-      return {
-        id,
-        scannedAt: now.toISOString(),
-        warning: `package ${id} was not scanned: ${(error as Error).message}`,
-      };
-    }
+    audit = await (options.scanner ?? npmAuditScanner)(
+      directory,
+      options.registry,
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -95,9 +95,9 @@ The dependency scan runs `npm audit --omit=dev --json` over the payload's npm lo
 - An expired exception no longer applies, so the build fails again until the dependency is fixed or the exception is reviewed and renewed.
 - Findings below `failOn` are recorded as `below-threshold`.
 - A scan that cannot run, for example without registry access, fails the build: there is no release without a scan.
-- Each vendored Pi package lockfile is scanned the same way, against `release.vulnerabilities.registry` or the package's own registry. A managed release fails when no audit endpoint answers for a package; a personal release records a warning.
+- Each vendored Pi package lockfile is scanned the same way, against `release.vulnerabilities.registry` or the package's own registry. The release stops when a package's scan does not complete, in a personal and a managed distribution alike.
 
-`vulnerabilities.json` keeps every finding with its status, and a `packages` list with each Pi package's scan time and findings or warning, so the result travels with the artifact. The scan reflects the advisory database at build time only.
+`vulnerabilities.json` keeps every finding with its status, and a `packages` list with each Pi package's scan time and findings, so the result travels with the artifact. The scan reflects the advisory database at build time only.
 
 ## Build provenance
 

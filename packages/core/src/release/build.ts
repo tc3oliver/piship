@@ -422,7 +422,6 @@ export async function buildRelease(
               },
               release.vulnerabilities,
               {
-                mode: lock.deployment.mode,
                 ...(registry ? { registry } : {}),
                 now: now(),
                 ...(options.scanner ? { scanner: options.scanner } : {}),
@@ -431,13 +430,8 @@ export async function buildRelease(
             return {
               id: audit.id,
               scannedAt: audit.scannedAt,
-              ...(audit.report
-                ? {
-                    verdict: audit.report.verdict,
-                    findings: audit.report.findings,
-                  }
-                : {}),
-              ...(audit.warning ? { warning: audit.warning } : {}),
+              verdict: audit.report.verdict,
+              findings: audit.report.findings,
             };
           }),
         ),

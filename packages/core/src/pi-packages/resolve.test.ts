@@ -944,12 +944,9 @@ describe("npm packages", () => {
         "company-pi-platform",
         resolved,
         policy,
-        {
-          mode: "managed",
-          registry,
-        },
+        { registry },
       );
-      expect(clean.report?.verdict).toBe("passed");
+      expect(clean.report.verdict).toBe("passed");
       await send({
         advisories: {
           "left-pad": [
@@ -966,10 +963,7 @@ describe("npm packages", () => {
         },
       });
       await expect(
-        auditPiPackage("company-pi-platform", resolved, policy, {
-          mode: "managed",
-          registry,
-        }),
+        auditPiPackage("company-pi-platform", resolved, policy, { registry }),
       ).rejects.toThrow(
         /Release gate vulnerability: package company-pi-platform has blocking advisories .*GHSA-aaaa-bbbb-cccc \(left-pad, critical\)/,
       );
@@ -978,29 +972,22 @@ describe("npm packages", () => {
     SLOW,
   );
 
-  it("an unreachable audit endpoint fails managed and warns personal", async () => {
+  it("stops the release when the scan of a package does not complete", async () => {
+    const files = { manifest: "{}", lockfile: "{}" };
+    const policy = { failOn: "high" as const, allow: [] };
     const unreachable = () => {
       throw new Error("ECONNREFUSED");
     };
-    const files = { manifest: "{}", lockfile: "{}" };
-    const policy = { failOn: "high" as const, allow: [] };
     await expect(
-      auditPiPackage("x", files, policy, {
-        mode: "managed",
-        scanner: unreachable,
-      }),
+      auditPiPackage("x", files, policy, { scanner: unreachable }),
     ).rejects.toThrow(/ECONNREFUSED/);
-    expect(
-      await auditPiPackage("x", files, policy, {
-        mode: "personal",
-        scanner: unreachable,
-        now: new Date("2026-10-04T00:00:00Z"),
-      }),
-    ).toEqual({
-      id: "x",
-      scannedAt: "2026-10-04T00:00:00.000Z",
-      warning: "package x was not scanned: ECONNREFUSED",
+    // npm's error report instead of an audit report: the scan did not complete.
+    const npmError = () => ({
+      error: { code: "E500", summary: "500 Internal Server Error" },
     });
+    await expect(
+      auditPiPackage("x", files, policy, { scanner: npmError }),
+    ).rejects.toThrow(/no npm audit v2 report/);
   });
 });
 

@@ -168,15 +168,13 @@ export interface VulnerabilityReport {
   readonly findings: readonly VulnerabilityFinding[];
   /**
    * v1alpha6: the scan of each Pi package lockfile, with its scan time (npm
-   * exposes no advisory-database timestamp), or why a personal release could
-   * not scan it.
+   * exposes no advisory-database timestamp) and findings.
    */
   readonly packages?: readonly {
     readonly id: string;
     readonly scannedAt: string;
     readonly verdict?: "passed" | "failed";
     readonly findings?: readonly VulnerabilityFinding[];
-    readonly warning?: string;
   }[];
 }
 
