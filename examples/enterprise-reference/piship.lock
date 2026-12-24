@@ -17,8 +17,8 @@
   "runtime": {
     "package": "@earendil-works/pi-coding-agent",
     "version": "1.11.0",
-    "pishipVersion": "0.13.0",
-    "npmLockSha256": "4e8710e698f30ee24fb51ad749b4b7d059489a5bb5ec848bb917b3c9458ace80",
+    "pishipVersion": "0.14.0",
+    "npmLockSha256": "a4331f9e8534ae3e1996693d1f1146e9a1df0d21a9446081ed52c82220cd8c11",
     "packages": [
       {
         "path": "node_modules/@anthropic-ai/sdk",
