@@ -14,6 +14,8 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -728,14 +730,15 @@ describe("the registry check of piship lock", () => {
   };
 
   beforeAll(async () => {
+    const kit = {
+      name: "kit",
+      dependencies: { dep: "^1.0.0", "@scope/part": "1.0.0" },
+      optionalDependencies: { "other-platform": "1.0.0" },
+      pi: { prompts: ["./prompts"] },
+    };
     for (const manifest of [
-      {
-        name: "kit",
-        version: "1.0.0",
-        dependencies: { dep: "^1.0.0", "@scope/part": "1.0.0" },
-        optionalDependencies: { "other-platform": "1.0.0" },
-        pi: { prompts: ["./prompts"] },
-      },
+      { ...kit, version: "0.9.0" },
+      { ...kit, version: "1.0.0" },
       { name: "dep", version: "1.0.0" },
       { name: "dep", version: "1.0.1" },
       { name: "@scope/part", version: "1.0.0" },
@@ -855,11 +858,18 @@ release:
     const text = `${JSON.stringify(npm, null, 2)}\n`;
     writeFileSync(stored, text);
     if (!both) return;
+    const { version, integrity, resolved } = npm.packages["node_modules/kit"];
+    record(manifest, {
+      lockfileSha256: createHash("sha256").update(text).digest("hex"),
+      version,
+      integrity,
+      url: resolved,
+    });
+  }
+  /** Change the package's entry in piship.lock, and the digests over it. */
+  function record(manifest: string, values: Entry): void {
     const lock = JSON.parse(JSON.stringify(readLock(manifest)));
-    const [entry] = lock.packages;
-    entry.lockfileSha256 = createHash("sha256").update(text).digest("hex");
-    entry.integrity = npm.packages["node_modules/kit"].integrity;
-    entry.url = npm.packages["node_modules/kit"].resolved;
+    Object.assign(lock.packages[0], values);
     if (lock.digests?.packages) lock.digests.packages = digest(lock.packages);
     writeFileSync(
       join(dirname(manifest), "piship.lock"),
@@ -1008,6 +1018,89 @@ release:
     lockManifest(manifest);
     expect(versions(manifest)).toEqual(before);
     expect(await ask("requests")).toContain("/dep");
+  }, 120_000);
+
+  it("locks the declared exact version, and keeps the entries only when both files hold it", async (context) => {
+    requireNpm11(context);
+    const other = {
+      version: "0.9.0",
+      resolved: `${registry}/kit/-/kit-0.9.0.tgz`,
+      integrity: published["kit@0.9.0"]?.integrity,
+    };
+    // The version in package-lock.json, and the one in piship.lock.
+    for (const [stored, recorded] of [
+      ["1.0.0", "1.0.0"],
+      ["0.9.0", "0.9.0"],
+      ["0.9.0", "1.0.0"],
+      ["1.0.0", "0.9.0"],
+    ]) {
+      const label = `${stored} in package-lock.json, ${recorded} in piship.lock`;
+      const manifest = await locked();
+      const path = join(dirname(manifest), "piship.lock");
+      const before = readFileSync(path, "utf8");
+      const [entry] = readLock(manifest).packages ?? [];
+      const pinned = versions(manifest);
+      if (stored === "0.9.0")
+        edit(
+          manifest,
+          (packages) => {
+            Object.assign(packages["node_modules/kit"] as Entry, other);
+            Object.assign(packages[""]?.dependencies as Entry, {
+              kit: recorded,
+            });
+          },
+          true,
+        );
+      record(
+        manifest,
+        recorded === "1.0.0"
+          ? {
+              version: entry?.version,
+              integrity: entry?.integrity,
+              url: entry?.url,
+            }
+          : {
+              version: other.version,
+              integrity: other.integrity,
+              url: other.resolved,
+            },
+      );
+      expect(() => requireCurrentLock(manifest), label).not.toThrow();
+      await serve({ hide: [] });
+      // Kept entries leave the stored lockfile unwritten.
+      utimesSync(lockfileOf(manifest), 1, 1);
+      lockManifest(manifest);
+      expect(statSync(lockfileOf(manifest)).mtimeMs === 1000, label).toBe(
+        stored === "1.0.0" && recorded === "1.0.0",
+      );
+      expect(versions(manifest), label).toEqual(pinned);
+      expect(readFileSync(path, "utf8"), label).toBe(before);
+      expect(await ask("requests"), label).toContain("/dep");
+    }
+  }, 120_000);
+
+  it("resolves a declared range again each time, and takes no tag", async (context) => {
+    requireNpm11(context);
+    const manifest = await locked();
+    const declare = (version: string) =>
+      writeFileSync(
+        manifest,
+        readFileSync(manifest, "utf8").replace(
+          /package: kit, version: [^,]+,/,
+          `package: kit, version: "${version}",`,
+        ),
+      );
+    declare(">=0.9.0");
+    await serve({ hide: [NEWER, "kit@1.0.0"] });
+    lockManifest(manifest);
+    expect(versions(manifest)).toMatchObject({ kit: "0.9.0", dep: "1.0.0" });
+    expect(readLock(manifest).packages?.[0]?.version).toBe("0.9.0");
+    await serve({ hide: [] });
+    lockManifest(manifest);
+    expect(versions(manifest)).toMatchObject({ kit: "1.0.0", dep: "1.0.0" });
+    expect(readLock(manifest).packages?.[0]?.version).toBe("1.0.0");
+    declare("latest");
+    expect(refused(manifest).text).toContain("dist-tag");
   }, 120_000);
 
   it("asks nothing of the registry when dev and test relock", async (context) => {

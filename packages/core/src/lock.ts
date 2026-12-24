@@ -41,6 +41,7 @@ import {
   lockPiPackages,
   packageLockFiles,
 } from "./pi-packages/lock.js";
+import type { NpmLockfile } from "./pi-packages/refs.js";
 import { resolveResources } from "./resources.js";
 import { runtimeDependencies } from "./runtime-dependencies.js";
 import { currentSearchTools, lockSearchTools } from "./search-tools/index.js";
@@ -394,10 +395,10 @@ const EXACT_VERSION =
 
 /**
  * Whether resolving the declared Pi packages again could only reproduce what
- * the lock records: every package is an exact npm version or local content
- * (recomputed offline), and the lock was written by this PiShip version, so
- * its entries follow the same rules. A git ref or a semver range can move,
- * and is resolved again.
+ * the lock records: every package is local content (recomputed offline) or an
+ * exact npm version that both piship.lock and the stored npm lockfile hold,
+ * and the lock was written by this PiShip version, so its entries follow the
+ * same rules. A git ref or a semver range can move, and is resolved again.
  */
 function recordedPackagesReusable(manifestPath: string): boolean {
   const declared = declaredPackages(readManifest(manifestPath));
@@ -410,11 +411,27 @@ function recordedPackagesReusable(manifestPath: string): boolean {
     )
   )
     return false;
+  const base = dirname(resolve(manifestPath));
   try {
     const recorded = JSON.parse(
-      readFileSync(join(dirname(resolve(manifestPath)), "piship.lock"), "utf8"),
+      readFileSync(join(base, "piship.lock"), "utf8"),
     ) as Partial<DistributionLock>;
-    return recorded.runtime?.pishipVersion === PISHIP_VERSION;
+    return (
+      recorded.runtime?.pishipVersion === PISHIP_VERSION &&
+      declared.every((item) => {
+        if (item.source !== "npm") return true;
+        const { packages } = JSON.parse(
+          readFileSync(packageLockFiles(base, item.id).lockfile, "utf8"),
+        ) as NpmLockfile;
+        return (
+          recorded.packages?.find((entry) => entry.id === item.id)?.version ===
+            item.version &&
+          // Without `packages` the lockfile check stops the lock.
+          (!packages ||
+            packages[`node_modules/${item.package}`]?.version === item.version)
+        );
+      })
+    );
   } catch {
     return false;
   }
