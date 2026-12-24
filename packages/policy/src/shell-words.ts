@@ -307,8 +307,18 @@ export function grantCommandWords(
   return parsed.commands[0];
 }
 
-/** Redirects that write nowhere a file could be planted: `2>&1`, `> /dev/null`. */
-const BENIGN_REDIRECT = /&?>>?(?:&\d+|\s*\/dev\/null(?![\w/.-]))/y;
+/**
+ * Redirects that write nowhere a file could be planted: `>&N` (`2>&1`) and
+ * `>` or `>>` to `/dev/null`, each ended by the text's end or a character
+ * bash and zsh end a word at, and `&>` or `&>>` to `/dev/null` only where a
+ * command ends, because dash reads `&>` as `&` and `>` and runs the words
+ * after it. Anything else asks: `>&1foo` and zsh's `>>&1` write a file, and
+ * a Unicode space does not end a word.
+ */
+const BENIGN_REDIRECT =
+  /(?:>&\d+|>>?[ \t]*\/dev\/null)(?=$|[ \t\n;&|>])|&>>?[ \t]*\/dev\/null(?=[ \t]*(?:$|[\n;&|]))/y;
+/** The wider form deny and ask rules split at: splitting more only refuses more. */
+const LOOSE_BENIGN_REDIRECT = /&?>>?(?:&\d+|\s*\/dev\/null(?![\w/.-]))/y;
 
 /**
  * The simple commands of a chain (`;`, `&&`, `||`, `|`, newline) as source
@@ -316,11 +326,14 @@ const BENIGN_REDIRECT = /&?>>?(?:&\d+|\s*\/dev\/null(?![\w/.-]))/y;
  * plain commands remains: a substitution, backtick, variable in double
  * quotes, grouping, background `&`, heredoc or other redirect, an unclosed
  * quote, or on Windows `%` and `^`. Each segment is then one program with
- * data arguments, so a rule can judge it alone.
+ * data arguments, so a rule can judge it alone. `loose` also splits at
+ * redirects and Unicode spaces the shell keeps in a word, for deny and ask
+ * rules only.
  */
 export function chainSegments(
   text: string,
   platform: "posix" | "win32",
+  loose = false,
 ): string[] | undefined {
   const win = platform === "win32";
   // Unsandboxed commands run in Git Bash on Windows while the rule text is
@@ -330,7 +343,11 @@ export function chainSegments(
   let start = 0;
   let quote: string | undefined;
   const cut = (end: number, skip: number) => {
-    const segment = text.slice(start, end).trim();
+    // Only what the shell ends a word at: a Unicode space is a command name.
+    const slice = text.slice(start, end);
+    const segment = loose
+      ? slice.trim()
+      : slice.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
     if (segment) segments.push(segment);
     start = end + skip;
   };
@@ -351,8 +368,9 @@ export function chainSegments(
       return;
     else if (win && (char === "%" || char === "^")) return;
     else if (char === ">" || (char === "&" && text[i + 1] === ">")) {
-      BENIGN_REDIRECT.lastIndex = i;
-      const length = BENIGN_REDIRECT.exec(text)?.[0].length;
+      const benign = loose ? LOOSE_BENIGN_REDIRECT : BENIGN_REDIRECT;
+      benign.lastIndex = i;
+      const length = benign.exec(text)?.[0].length;
       if (!length || (win && char === "&")) return;
       i += length - 1;
     } else if (char === "&" || char === "|") {
@@ -375,8 +393,14 @@ const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da|k)?sh$/;
  * status"`, as source text when it is one plain command (no chain,
  * redirect, substitution, variable or newline). Rules then judge it as if it
  * ran bare; anything else stays undefined and the wrapper is judged as written.
+ * Without `loose`, for allow rules, only a space, tab or line break around the
+ * command is dropped; another character there stays and makes it no plain
+ * command.
  */
-export function wrappedCommand(words: readonly string[]): string | undefined {
+export function wrappedCommand(
+  words: readonly string[],
+  loose = true,
+): string | undefined {
   const [shell, flags, inner] = words;
   if (
     words.length !== 3 ||
@@ -384,6 +408,8 @@ export function wrappedCommand(words: readonly string[]): string | undefined {
     !/^-[elx]*c[elx]*$/.test(flags as string)
   )
     return undefined;
-  const text = (inner as string).trim();
+  const text = loose
+    ? (inner as string).trim()
+    : (inner as string).replace(/^[ \t\n]+|[ \t\n]+$/g, "");
   return text && grantCommandWords(text, "posix") ? text : undefined;
 }

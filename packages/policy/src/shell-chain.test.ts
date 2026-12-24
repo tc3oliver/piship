@@ -247,6 +247,230 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
+describe("redirects a shell allow rule ignores", () => {
+  const posix = (c: string) => chainSegments(c, "posix");
+  const NBSP = "\u00a0";
+
+  it.each([
+    "echo hi 2>&1",
+    "echo hi >&2",
+    "echo hi 2>&1 | tail",
+    "echo hi 2>&1;ls",
+    "echo hi > /dev/null",
+    "echo hi >/dev/null 2>&1",
+    "echo hi &>/dev/null",
+    "echo hi 2>>/dev/null",
+    "echo hi\t>\t/dev/null",
+  ])("keeps %s as one plain command", (command) => {
+    expect(posix(command)?.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "echo hi >&1foo",
+    "echo hi >&1/../x",
+    'echo hi >&1"x"',
+    "echo hi >&1\\x",
+    "echo hi &>&1foo",
+    "echo hi &>&1",
+    "echo hi >>&1",
+    "echo hi >/dev/null+x",
+    'echo hi >/dev/null"x"',
+    `echo hi >&1${NBSP}foo`,
+    `echo hi >${NBSP}/dev/null`,
+  ])("does not split %s, an unnamed or file-writing form", (command) => {
+    expect(posix(command)).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "asks for a redirect to a file under an allow rule for the program",
+    () => {
+      const e = new PolicyEngine({
+        policy: makePolicy({
+          default: "ask",
+          defaults: [rule("d.echo", "shell.execute", "echo **", "allow")],
+        }),
+        context: ctx,
+      });
+      const run = (resource: string) =>
+        e.evaluate({ action: "shell.execute", resource }).effect;
+      expect(run("echo hi 2>&1")).toBe("allow");
+      expect(run("echo hi >/dev/null 2>&1")).toBe("allow");
+      for (const resource of [
+        "echo hi >&1foo",
+        "echo hi >>&1",
+        "echo hi >/dev/null+x",
+        `echo hi >&1${NBSP}foo`,
+      ])
+        expect(run(resource)).toBe("ask");
+    },
+  );
+});
+
+describe.skipIf(process.platform === "win32")(
+  "words a shell allow rule splits only at a space or tab",
+  () => {
+    const e = new PolicyEngine({
+      policy: makePolicy({
+        default: "ask",
+        defaults: [
+          rule("d.echo", "shell.execute", "echo **", "allow"),
+          rule("d.git", "shell.execute", "git status", "allow"),
+          rule("d.rm", "shell.execute", "rm **", "deny"),
+          rule("d.curl", "shell.execute", "curl **", "ask"),
+        ],
+      }),
+      context: ctx,
+    });
+    const run = (resource: string) =>
+      e.evaluate({ action: "shell.execute", resource }).effect;
+
+    it("still allows the usual forms", () => {
+      expect(run("CI=1 echo hi")).toBe("allow");
+      expect(run("CI=1\techo hi")).toBe("allow");
+      expect(run("cd sub && echo hi")).toBe("allow");
+      expect(run("echo hi >&1#x")).toBe("ask");
+    });
+
+    // The shell runs `evil` for the first: `1\u00a0echo` is the value.
+    it.each([
+      "CI=1\u00a0echo evil",
+      "CI=1\ufeffecho evil",
+      "CI=1\u3000echo evil",
+      "cd\u00a0sub && echo hi",
+      "echo hi;\u00a0",
+      "echo hi |\u3000",
+      "\ufeffgit status",
+      "git status\u00a0",
+    ])("asks for %j", (command) => {
+      expect(run(command)).toBe("ask");
+    });
+
+    it.each([
+      ["A=1\u00a0B=2 rm -rf x", "deny"],
+      ["A=1\ufeff rm -rf x", "deny"],
+      ["A=1\trm -rf x", "deny"],
+      ["A=1\nrm -rf x", "deny"],
+      ["A=1\u00a0rm -rf x", "deny"],
+      ["echo hi;\u00a0rm -rf x", "deny"],
+      ["\ufeffrm -rf x", "deny"],
+      ["CI=1\u00a0curl x", "ask"],
+      ["echo hi;\u3000curl x", "ask"],
+    ])("still decides %j as %s", (command, effect) => {
+      expect(run(command)).toBe(effect);
+    });
+
+    it("applies an ask rule to a redirect that allow rules do not match", () => {
+      const open = new PolicyEngine({
+        policy: makePolicy({
+          default: "allow",
+          defaults: [rule("d.curl", "shell.execute", "curl **", "ask")],
+        }),
+        context: ctx,
+      });
+      for (const resource of ["curl x >&1foo", "curl x >/dev/null+x"])
+        expect(
+          open.evaluate({ action: "shell.execute", resource }).effect,
+        ).toBe("ask");
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "an allow rule and the text around a wrapped command or `&>`",
+  () => {
+    const e = new PolicyEngine({
+      policy: makePolicy({
+        default: "ask",
+        defaults: [
+          rule("d.ok", "shell.execute", "./ok.sh", "allow"),
+          rule("d.echo", "shell.execute", "echo **", "allow"),
+          rule("d.npm", "shell.execute", "npm test", "allow"),
+          rule("d.rm", "shell.execute", "rm **", "deny"),
+          rule("d.curl", "shell.execute", "curl **", "ask"),
+        ],
+      }),
+      context: ctx,
+    });
+    const run = (resource: string) =>
+      e.evaluate({ action: "shell.execute", resource }).effect;
+    const KEPT = ["\u00a0", "\ufeff", "\u2028", "\u3000", "\f", "\v", "\r"];
+    const wrap = (shell: string, q: string, inner: string) =>
+      `${shell} -c ${q}${inner}${q}`;
+
+    it("allows a wrapped command with spaces or tabs around it", () => {
+      for (const shell of ["bash", "sh", "/bin/sh"])
+        for (const q of ["'", '"'])
+          for (const pad of [" ", "\t", " \t "]) {
+            expect(run(wrap(shell, q, `${pad}./ok.sh`))).toBe("allow");
+            expect(run(wrap(shell, q, `./ok.sh${pad}`))).toBe("allow");
+          }
+      expect(run("CI=1 bash -c 'npm test'")).toBe("allow");
+      expect(run(`bash -c "sh -c ' ./ok.sh '"`)).toBe("allow");
+    });
+
+    it.each(KEPT)(
+      "asks when %j stands before or after a wrapped command",
+      (c) => {
+        for (const shell of ["bash", "sh"])
+          for (const q of ["'", '"']) {
+            expect(run(wrap(shell, q, `${c}./ok.sh`))).toBe("ask");
+            expect(run(wrap(shell, q, `./ok.sh${c}`))).toBe("ask");
+            expect(run(wrap(shell, q, ` ${c} ./ok.sh`))).toBe("ask");
+          }
+        expect(run(`bash -c "sh -c '${c}./ok.sh'"`)).toBe("ask");
+        expect(run(`sh -c "bash -c './ok.sh${c}'"`)).toBe("ask");
+      },
+    );
+
+    // A line break or carriage return in the wrapper is never unwrapped.
+    it.each(KEPT.filter((c) => c !== "\r"))(
+      "still denies a wrapped rm with %j around it",
+      (c) => {
+        expect(run(`bash -c '${c}rm -rf x'`)).toBe("deny");
+        expect(run(`sh -c "rm -rf x${c}"`)).toBe("deny");
+        expect(run(`bash -c "sh -c '${c}rm -rf x'"`)).toBe("deny");
+        expect(run(`bash -c '${c}curl x'`)).toBe("ask");
+      },
+    );
+
+    it.each([
+      "echo hi &>/dev/null",
+      "echo hi &>>/dev/null",
+      "echo hi &> /dev/null \t",
+      "echo hi &>/dev/null; echo b",
+      "echo hi &>/dev/null;echo b",
+      "echo hi &>/dev/null && echo b",
+      "echo hi &>/dev/null || echo b",
+      "echo hi &>/dev/null | echo b",
+      "echo hi &>/dev/null\necho b",
+      "echo hi &>>/dev/null && echo b",
+    ])("allows %j", (command) => {
+      expect(run(command)).toBe("allow");
+    });
+
+    // dash reads `&>` as `&` then `>`, and runs the words after it.
+    it.each([
+      "echo hi &>/dev/null ./x",
+      "echo hi &>>/dev/null ./x",
+      "echo hi &>/dev/null 2>&1",
+      "echo hi &>/dev/null >/dev/null",
+      "echo hi &>/dev/null>/dev/null",
+      "echo hi &>/dev/null\u00a0",
+      "echo hi &>/dev/null\f",
+    ])("asks for %j", (command) => {
+      expect(run(command)).toBe("ask");
+    });
+
+    it("keeps the plain redirects as they are", () => {
+      expect(run("echo hi >/dev/null 2>&1")).toBe("allow");
+      expect(run("echo hi >>/dev/null ./x")).toBe("allow");
+      expect(run("echo hi 2>&1 ./x")).toBe("allow");
+      expect(run("rm x &>/dev/null ./y")).toBe("deny");
+      expect(run("curl x &>/dev/null ./y")).toBe("ask");
+    });
+  },
+);
+
 describe("Windows shell syntax", () => {
   it("does not treat Windows cmd syntax as data", () => {
     const win = (c: string) => chainSegments(c, "win32");

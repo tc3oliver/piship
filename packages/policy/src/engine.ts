@@ -113,10 +113,11 @@ export function chainsBeyondPattern(
   platform: "posix" | "win32" = process.platform === "win32"
     ? "win32"
     : "posix",
+  loose = false,
 ): boolean {
   if (pattern === "**") return false;
   // Quoted metacharacters and `2>&1` are data: one plain command is no chain.
-  if (chainSegments(command, platform)?.length === 1) return false;
+  if (chainSegments(command, platform, loose)?.length === 1) return false;
   const metacharacters =
     platform === "win32"
       ? WINDOWS_SHELL_METACHARACTERS
@@ -129,7 +130,12 @@ export function chainsBeyondPattern(
 /** Variables that only tune output or locale: the only ones a rule may see past. */
 const HARMLESS_ASSIGNMENT =
   /^(?:CI|NODE_ENV|FORCE_COLOR|NO_COLOR|TERM|TZ|LANG|LC_\w+|DEBUG|RUST_BACKTRACE|RUST_LOG|PYTHONUNBUFFERED|PYTHONDONTWRITEBYTECODE)$/;
-const ASSIGNMENT = /^([A-Za-z_]\w*)=(?:"[^"]*"|'[^']*'|[^\s"'\\]*)\s+(?=\S)/;
+// Bash and zsh end a word at a space or tab only: a Unicode space is part of it.
+const ASSIGNMENT =
+  /^([A-Za-z_]\w*)=(?:"[^"]*"|'[^']*'|[^ \t\n"'\\]*)[ \t]+(?=[^ \t\n])/;
+// Deny and ask rules also split at a Unicode space: that only refuses more.
+const LOOSE_ASSIGNMENT =
+  /^([A-Za-z_]\w*)=(?:"[^"]*"|'[^']*'|[^\s"'\\]*)\s+(?=\S)/;
 
 /** Whether `target` (relative to `root`) really lands inside `root`, links followed. */
 function insideWorkspace(root: string, target: string): boolean {
@@ -156,34 +162,37 @@ function insideWorkspace(root: string, target: string): boolean {
  * The commands a rule judges one by one: a chain's segments with leading
  * `NAME=value` prefixes removed (only harmless ones), a shell wrapper around
  * one plain command unwrapped, and a `cd` into the workspace dropped. Undefined when the command is not made
- * of plain commands, so only the whole text is judged.
+ * of plain commands, so only the whole text is judged. `loose` splits the
+ * way deny and ask rules see a command.
  */
 function ruleSegments(
   command: string,
   workspaceRoot: string,
   platform: "posix" | "win32",
+  loose = false,
 ): string[] | undefined {
-  const segments = chainSegments(command, platform);
+  const segments = chainSegments(command, platform, loose);
   if (!segments) return undefined;
   const kept: string[] = [];
   for (let segment of segments) {
     for (;;) {
       if (platform !== "posix") break;
-      const match = ASSIGNMENT.exec(segment);
+      const match = (loose ? LOOSE_ASSIGNMENT : ASSIGNMENT).exec(segment);
       if (match && HARMLESS_ASSIGNMENT.test(match[1] as string)) {
         segment = segment.slice(match[0].length);
         continue;
       }
       // `bash -c 'npm test'` is judged as `npm test`.
       const words = grantCommandWords(segment, platform);
-      const inner = words && wrappedCommand(words);
+      const inner = words && wrappedCommand(words, loose);
       if (inner === undefined) break;
       segment = inner;
     }
-    const cd =
-      /^cd\s+(?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\~*?[{-][^\s"'$`\\*?[{]*))$/.exec(
-        segment,
-      );
+    const cd = (
+      loose
+        ? /^cd\s+(?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\~*?[{-][^\s"'$`\\*?[{]*))$/
+        : /^cd[ \t]+(?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\~*?[{-][^\s"'$`\\*?[{]*))$/
+    ).exec(segment);
     const target = cd?.[1] ?? cd?.[2] ?? cd?.[3];
     if (target !== undefined && insideWorkspace(workspaceRoot, target))
       continue;
@@ -248,7 +257,7 @@ function unprefixedCommand(command: string): string | undefined {
   let rest = command.trimStart();
   let changed = false;
   for (;;) {
-    const assignment = ASSIGNMENT.exec(rest);
+    const assignment = LOOSE_ASSIGNMENT.exec(rest);
     if (assignment) {
       rest = rest.slice(assignment[0].length);
       changed = true;
@@ -683,7 +692,12 @@ export class PolicyEngine {
     if (
       action === "shell.execute" &&
       entry.rule.effect !== "deny" &&
-      chainsBeyondPattern(pattern, resource)
+      chainsBeyondPattern(
+        pattern,
+        resource,
+        undefined,
+        entry.rule.effect === "ask",
+      )
     )
       return false;
     if (action === "git.push") {
@@ -892,14 +906,19 @@ export class PolicyEngine {
   /** POSIX shell commands of `resource` with their transparent prefixes removed. */
   #unprefixed(action: string, resource: string): string[] {
     if (action !== "shell.execute" || PLATFORM !== "posix") return [];
-    const segments = ruleSegments(
-      resource,
-      this.context.workspaceRoot,
-      PLATFORM,
-    ) ?? [resource];
-    return segments
-      .map(unprefixedCommand)
-      .filter((inner): inner is string => inner !== undefined);
+    const root = this.context.workspaceRoot;
+    const strict = ruleSegments(resource, root, PLATFORM) ?? [resource];
+    const loose = ruleSegments(resource, root, PLATFORM, true) ?? [resource];
+    // A segment split only at a Unicode space reaches deny and ask rules too.
+    const extra = loose.filter(
+      (segment) => segment !== resource && !strict.includes(segment),
+    );
+    return [
+      ...extra,
+      ...loose
+        .map(unprefixedCommand)
+        .filter((inner): inner is string => inner !== undefined),
+    ];
   }
 
   #decideWritten(action: PolicyAction, resource: string): PolicyDecision {
