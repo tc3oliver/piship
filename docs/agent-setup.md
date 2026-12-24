@@ -22,7 +22,7 @@ There are two routes. A company that serves several operating systems uses a [Co
 
 The official runtime is `piship-runtime-<PiShip version>-<os>-<arch>.tar.gz`: PiShip's CLI, Pi, and the locked npm closure with no distribution in it ([artifact contract](release/artifact-contract.md#runtime-release)). Its `payload/piship.mjs` is the PiShip CLI. The `release-candidate` workflow builds, attests, and verifies one per target (see the [`release-candidate` workflow runs](https://github.com/tc3oliver/piship/actions/workflows/release-candidate.yml)). **No PiShip release has published a runtime archive yet.** Until one does, build the runtime of each target with `piship runtime-release` from [a clone](#the-clone) on a machine of that operating system, and do not tell the person a runtime download exists. A distribution's pre-release archive (v0.13.0) is not a substitute for a pack: its CLI has no `pack`.
 
-Prerequisites for either route: Node.js 22.19.0 or newer, and npm 11 or later for `piship lock` when the distribution declares Pi packages.
+Prerequisites for either route: Node.js 22.19.0 or newer, and npm 11 for `piship lock` when the distribution declares Pi packages.
 
 Once a release lists runtime archives:
 
@@ -39,7 +39,7 @@ git clone https://github.com/tc3oliver/piship.git ~/src/piship
 cd ~/src/piship && npm ci && npm run build
 ```
 
-It needs Node.js 22.19.0 or newer (`node --version`), and npm 11 or later (`npm install -g npm@11`) to lock a distribution that declares Pi packages. Below, `piship` means `node ~/src/piship/packages/cli/dist/bin.js`.
+It needs Node.js 22.19.0 or newer (`node --version`), and npm 11 (`npm install -g npm@11`) to lock a distribution that declares Pi packages. Below, `piship` means `node ~/src/piship/packages/cli/dist/bin.js`.
 
 ### Admin tooling without a clone
 
