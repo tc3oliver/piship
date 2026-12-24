@@ -19,7 +19,7 @@ const npm = (...args: string[]) =>
 
 describe("the fake npm of the E2E harness", () => {
   it("answers exactly the audit forms the release gates run", () => {
-    const audit = npm("audit", "--omit=dev", "--json");
+    const audit = npm("audit", "--omit=dev", "--include=optional", "--json");
     expect(audit.status).toBe(0);
     expect(
       evaluateVulnerabilities(
@@ -28,7 +28,13 @@ describe("the fake npm of the E2E harness", () => {
         new Date(),
       ).verdict,
     ).toBe("passed");
-    const signatures = npm("audit", "signatures", "--omit=dev", "--json");
+    const signatures = npm(
+      "audit",
+      "signatures",
+      "--omit=dev",
+      "--include=optional",
+      "--json",
+    );
     expect(
       evaluateSignatures(
         { ...signatures, stdout: signatures.stdout },

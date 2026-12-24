@@ -122,6 +122,8 @@ export async function npmAuditScanner(
   const args = [
     "audit",
     "--omit=dev",
+    // Beats `optional=false` and `omit=optional` in the user's npm config.
+    "--include=optional",
     "--json",
     ...(registry ? [`--registry=${registry}`] : []),
   ];
@@ -232,7 +234,8 @@ export function npmSignatureAuditor(
 ): Promise<SignatureAuditResult> {
   return withWorkspaceManifests(payloadDirectory, async () => {
     const run = await runNpm(
-      `audit signatures --omit=dev --json ${HTTP_LOG_FLAGS}`,
+      // `--include=optional` beats `optional=false` in the user's npm config.
+      `audit signatures --omit=dev --include=optional --json ${HTTP_LOG_FLAGS}`,
       payloadDirectory,
     );
     const result = {

@@ -48,8 +48,8 @@ if (process.env.PISHIP_FAKE_NPM_HANG && (args[0] === "ci" || args[0] === "instal
 } else if (args[0] === "audit") {
   const rest = args.slice(1).filter((arg) => !/^--(registry|loglevel|color|heading)=/.test(arg));
   const is = (...want) => rest.length === want.length && want.every((arg, i) => rest[i] === arg);
-  if (is("--omit=dev", "--json")) printed(${JSON.stringify(AUDIT_V2)});
-  if (is("signatures", "--omit=dev", "--json")) printed(${JSON.stringify(SIGNATURES)});
+  if (is("--omit=dev", "--include=optional", "--json")) printed(${JSON.stringify(AUDIT_V2)});
+  if (is("signatures", "--omit=dev", "--include=optional", "--json")) printed(${JSON.stringify(SIGNATURES)});
   process.stderr.write("fake npm: unknown audit form: npm " + args.join(" ") + "\\n");
   process.exit(2);
 } else {

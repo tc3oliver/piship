@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { workspacePackages } from "../runtime-dependencies.js";
 import type { CommandResult } from "./metadata.js";
@@ -19,6 +20,7 @@ import {
   excerpt,
   HTTP_LOG_FLAGS,
   httpFetches,
+  npmAuditScanner,
   npmRegistrySettings,
   npmSignatureAuditor,
   signatureWarning,
@@ -516,4 +518,139 @@ describe("npm's http log for an answer from its cache", () => {
       server.close();
     }
   }, 120_000);
+});
+
+describe("the release checks over an optional dependency", () => {
+  /**
+   * A project locking and installing `a` and the optional `opt`, a registry
+   * that reports `opt` as critical and logs what npm asks, and `setting`
+   * applied to npm's config.
+   */
+  async function optionalProject(
+    setting: string,
+    run: (root: string, asked: string[]) => Promise<void>,
+  ) {
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        let body = Buffer.concat(chunks);
+        if (request.headers["content-encoding"] === "gzip")
+          body = gunzipSync(body);
+        if (request.url?.endsWith("/-/npm/v1/security/advisories/bulk")) {
+          const names = Object.keys(JSON.parse(body.toString() || "{}"));
+          asked.push(...names);
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify(
+              names.includes("opt")
+                ? {
+                    opt: [
+                      {
+                        id: 1,
+                        url: "https://example.invalid/advisories/1",
+                        title: "opt is unsafe",
+                        severity: "critical",
+                        vulnerable_versions: "<2.0.0",
+                        cwe: [],
+                        cvss: { score: 9.8, vectorString: null },
+                      },
+                    ],
+                  }
+                : {},
+            ),
+          );
+          return;
+        }
+        asked.push(`GET ${request.url}`);
+        response.writeHead(404, { "content-type": "application/json" });
+        response.end("{}");
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const root = mkdtempSync(join(tmpdir(), "piship-optional-"));
+    roots.push(root);
+    const manifest = {
+      name: "x",
+      version: "1.0.0",
+      dependencies: { a: "1.0.0" },
+      optionalDependencies: { opt: "1.0.0" },
+    };
+    writeFileSync(join(root, "package.json"), JSON.stringify(manifest));
+    writeFileSync(
+      join(root, "package-lock.json"),
+      JSON.stringify({
+        ...manifest,
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          "": manifest,
+          "node_modules/a": { version: "1.0.0" },
+          "node_modules/opt": { version: "1.0.0", optional: true },
+        },
+      }),
+    );
+    for (const name of ["a", "opt"]) {
+      mkdirSync(join(root, "node_modules", name), { recursive: true });
+      writeFileSync(
+        join(root, "node_modules", name, "package.json"),
+        JSON.stringify({ name, version: "1.0.0" }),
+      );
+    }
+    writeFileSync(
+      join(root, ".npmrc"),
+      `registry=${registry}\n${setting.startsWith("npm_config_") ? "" : `${setting}\n`}`,
+    );
+    writeFileSync(join(root, "userrc"), "");
+    writeFileSync(join(root, "globalrc"), "");
+    vi.stubEnv("npm_config_userconfig", join(root, "userrc"));
+    vi.stubEnv("npm_config_globalconfig", join(root, "globalrc"));
+    vi.stubEnv("npm_config_cache", join(root, "cache"));
+    for (const name of ["registry", "optional", "omit", "include", "offline"])
+      vi.stubEnv(`npm_config_${name}`, undefined);
+    if (setting.startsWith("npm_config_")) {
+      const [name, value] = setting.split("=");
+      vi.stubEnv(name as string, value);
+    }
+    try {
+      await run(root, asked);
+    } finally {
+      vi.unstubAllEnvs();
+      server.close();
+    }
+  }
+
+  const SETTINGS = [
+    "optional=false",
+    "npm_config_optional=false",
+    "omit=optional",
+    "optional=false\nomit=optional",
+  ];
+
+  it.each(SETTINGS)(
+    "the vulnerability scan still reports an optional package under %j",
+    async (setting) => {
+      await optionalProject(setting, async (root, asked) => {
+        const report = (await npmAuditScanner(root)) as {
+          vulnerabilities: Record<string, unknown>;
+        };
+        expect(asked).toContain("opt");
+        expect(Object.keys(report.vulnerabilities)).toContain("opt");
+      });
+    },
+    60_000,
+  );
+
+  it.each(SETTINGS)(
+    "the signature check still reads an optional package under %j",
+    async (setting) => {
+      await optionalProject(setting, async (root, asked) => {
+        await npmSignatureAuditor(root);
+        expect(asked).toContain("GET /opt");
+      });
+    },
+    60_000,
+  );
 });
