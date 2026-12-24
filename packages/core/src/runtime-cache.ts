@@ -77,15 +77,36 @@ const ABANDONED_MS = 24 * 60 * 60 * 1000;
 /** What a build spends deleting evicted entries after it published one, and after a hit. */
 const DISCARD_BUDGET_MS = { published: 2000, hit: 500 } as const;
 
+/**
+ * What `npm ci` is asked for: the locked runtime tree only, from the npm cache
+ * where it already holds the pinned tarballs (an integrity mismatch still
+ * fetches), without the audit and funding requests, progress drawing, or
+ * warnings, which cost time on a console and are not read. Lifecycle scripts
+ * run: three runtime packages declare one, reviewed in
+ * REVIEWED_INSTALL_SCRIPTS, and esbuild's postinstall validates (and where
+ * needed fetches) its platform binary.
+ */
+export const NPM_CI_ARGUMENTS = [
+  "ci",
+  "--omit=dev",
+  // Beats `optional=false` and `omit=optional` in the user's npm config.
+  "--include=optional",
+  "--no-audit",
+  "--no-fund",
+  "--prefer-offline",
+  "--loglevel=error",
+  "--progress=false",
+] as const;
+
 export interface RuntimeCache {
   /** Directory holding every entry. */
   readonly root: string;
   /**
    * What decides the third-party tree's bytes: the distribution lock's
    * dependency set (Pi version, the npm lock and the packages it pins), the
-   * platform, CPU, and libc family, and the major.minor of Node and npm. It
-   * does not depend on PiShip's own compiled output, so a change to PiShip
-   * does not install again.
+   * arguments npm installs with, the platform, CPU, and libc family, and the
+   * major.minor of Node and npm. It does not depend on PiShip's own compiled
+   * output, so a change to PiShip does not install again.
    */
   readonly key: string;
   /** What decides PiShip's own layer: the build input digest. */
@@ -201,6 +222,7 @@ export function runtimeCacheFor(
       canonicalJson({
         schema: SCHEMA,
         runtime: { package: pi, version, npmLockSha256, packages },
+        flags: NPM_CI_ARGUMENTS,
         ...hostKey(host),
       }),
     ),

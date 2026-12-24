@@ -704,6 +704,7 @@ describe("immutable runtime cache", () => {
     for (const word of [
       "ci",
       "--omit=dev",
+      "--include=optional",
       "--no-audit",
       "--no-fund",
       "--prefer-offline",

@@ -1,9 +1,10 @@
 // Lock-time resolution and build-time vendoring of Pi packages (spec §8.2).
 // PiShip, never Pi, installs a package: npm packages and every package's
 // dependencies through a generated per-package npm lockfile and
-// `npm ci --ignore-scripts --omit=peer --legacy-peer-deps`, git sources through
-// `git archive <sha>` (never a checkout), local sources by copy. The result is
-// a vendored directory whose resource inventory is the only thing Pi sees.
+// `npm ci --ignore-scripts --omit=peer --include=optional --legacy-peer-deps`,
+// git sources through `git archive <sha>` (never a checkout), local sources by
+// copy. The result is a vendored directory whose resource inventory is the only
+// thing Pi sees.
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -103,6 +104,8 @@ const NPM_FLAGS = [
   "--ignore-scripts",
   "--omit=peer",
   "--omit=dev",
+  // Beats `optional=false` and `omit=optional` in the user's npm config.
+  "--include=optional",
   "--no-audit",
   "--no-fund",
   "--no-update-notifier",

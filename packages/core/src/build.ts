@@ -60,6 +60,7 @@ import {
   lookupInstallTree,
   lookupTree,
   materializeInstallTree,
+  NPM_CI_ARGUMENTS,
   plainInventory,
   publishFrameworkTree,
   ROOT_FILES,
@@ -90,25 +91,6 @@ export function runtimeNpm(
   const npm = windowsNpmInvocation(args, env, cwd);
   return supervisedNpm(npm.file, npm.args);
 }
-
-/**
- * What `npm ci` is asked for: the locked runtime tree only, from the npm cache
- * where it already holds the pinned tarballs (an integrity mismatch still
- * fetches), without the audit and funding requests, progress drawing, or
- * warnings, which cost time on a console and are not read. Lifecycle scripts
- * run: three runtime packages declare one, reviewed in
- * REVIEWED_INSTALL_SCRIPTS, and esbuild's postinstall validates (and where
- * needed fetches) its platform binary.
- */
-const NPM_CI_ARGUMENTS = [
-  "ci",
-  "--omit=dev",
-  "--no-audit",
-  "--no-fund",
-  "--prefer-offline",
-  "--loglevel=error",
-  "--progress=false",
-] as const;
 
 /**
  * npm-install the runtime dependencies into the empty `stage`: the locked

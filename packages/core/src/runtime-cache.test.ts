@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hash } from "./digest.js";
+import { canonicalJson, hash } from "./digest.js";
 import type { DistributionLock } from "./lock-schema.js";
 import {
   adoptInstallTree,
@@ -189,6 +189,24 @@ describe("runtimeCacheFor", () => {
     expect(keyWith({ npm: "11.19", libc: "glibc" })).not.toBe(base);
     expect(keyWith({ npm: "11.19", libc: "glibc" })).not.toBe(
       keyWith({ npm: "11.19", libc: "musl" }),
+    );
+  });
+
+  it("does not use an entry keyed without the arguments npm installs with", () => {
+    const { package: pi, version, npmLockSha256, packages } = lock().runtime;
+    const [major, minor] = process.versions.node.split(".");
+    const withoutArguments = hash(
+      canonicalJson({
+        schema: "piship-runtime-cache/v3",
+        runtime: { package: pi, version, npmLockSha256, packages },
+        platform: process.platform,
+        arch: process.arch,
+        ...host,
+        node: `${major}.${minor}`,
+      }),
+    );
+    expect(runtimeCacheFor(lock(), env(temp()), host).key).not.toBe(
+      withoutArguments,
     );
   });
 

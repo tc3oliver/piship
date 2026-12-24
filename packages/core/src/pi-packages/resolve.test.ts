@@ -141,6 +141,16 @@ const PACKAGES: Record<string, Record<string, PublishedVersion>> = {
       files: { "index.js": "module.exports = 1;\n" },
     },
   },
+  "with-optional": {
+    "1.0.0": {
+      manifest: {
+        name: "with-optional",
+        version: "1.0.0",
+        optionalDependencies: { "left-pad": "1.3.0" },
+      },
+      files: { "extensions/x.ts": "export default () => {};\n" },
+    },
+  },
   "with-gyp": {
     "1.0.0": {
       manifest: {
@@ -717,6 +727,55 @@ describe("npm packages", () => {
       expect(thrown).toBeInstanceOf(PiShipError);
       expect((thrown as PiShipError).message).not.toMatch(/ENOTFOUND/);
       expect(String((thrown as PiShipError).cause)).toMatch(/ENOTFOUND/);
+    },
+    SLOW,
+  );
+
+  it.each([
+    ["optional=false", { npm_config_optional: "false" }, ""],
+    ["omit=optional", { npm_config_omit: "optional" }, ""],
+    [
+      "optional=false and omit=optional",
+      { npm_config_optional: "false", npm_config_omit: "optional" },
+      "",
+    ],
+    ["optional=false in .npmrc", {}, "optional=false\n"],
+    ["omit=optional in .npmrc", {}, "omit=optional\n"],
+    [
+      "optional=false and omit=optional in .npmrc",
+      {},
+      "optional=false\nomit=optional\n",
+    ],
+  ])(
+    "install and cache optional dependencies with npm config %s",
+    (label, settings, npmrc) => {
+      const slug = label.replace(/\W+/g, "-");
+      const userconfig = join(root, `npmrc-${slug}`);
+      writeFileSync(userconfig, npmrc);
+      const declaration = npmPackage("with-optional", "1.0.0");
+      const base = context();
+      const configured: PackageContext = {
+        ...base,
+        env: { ...env, ...settings, npm_config_userconfig: userconfig },
+        installCacheRoot: join(root, `optional-cache-${slug}`, "runtime"),
+      };
+      const pin = resolvePiPackage(declaration, configured);
+      expect(pin.dependencies.map((item) => item.path)).toContain(
+        "node_modules/left-pad",
+      );
+      // The second build takes the first one's tree from the cache.
+      for (const [build, ctx] of [
+        ["miss", configured],
+        ["hit", { ...configured, env }],
+      ] as const) {
+        const directory = join(root, "vendor-optional", slug, build);
+        expect(
+          vendorPiPackage(declaration, pin, ctx, directory).installCache,
+        ).toBe(build);
+        expect(
+          existsSync(join(directory, "node_modules", "left-pad", "index.js")),
+        ).toBe(true);
+      }
     },
     SLOW,
   );
